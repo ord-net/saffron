@@ -25,6 +25,10 @@ packageExtensions:
 # VitePress 1 depends on Vite 5, which gets no more security fixes and has open advisories, as
 # does the esbuild it brings, and VitePress 2, on Vite 8, is still an alpha. So VitePress 1 gets
 # Vite 6, the nearest line that is still patched.
+#
+# The Preact preset's prerender plugin brings css-select 5, which asks for css-what 6.
+# The selector parsing and serialization fixes start at 8.1.0. Node 24 can require its ES module.
 overrides:
   '@ledgerhq/hw-transport-node-speculos-http>axios': 1.21.1
   'vitepress@1>vite': 6.4.6
+  'css-select@5>css-what': 8.1.0
