@@ -358,7 +358,8 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   A private-key, Ledger or miniscript wallet has no phrase to show.
 - Unlocking this way skips Argon2id, so it is faster than the password.
 - A page that opens locked (the popup, the side panel or an approval window) asks for a passkey by itself, once, when the vault has one and the page has focus.
-  `UnlockScreen` starts the prompt as it mounts, before the first paint.
+  `UnlockScreen` asks as it mounts if the page already has focus.
+  Chrome can give the toolbar popup focus after it mounts, so the screen waits for the first focus event in that case and stops waiting if it closes.
   Dismissing it leaves the buttons and the password field as they were, with no error.
   A lock while a page stays open, such as the side panel's **Lock now** or the auto-lock, waits for a click instead.
 

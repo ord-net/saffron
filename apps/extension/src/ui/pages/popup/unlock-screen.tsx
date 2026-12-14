@@ -26,10 +26,16 @@ export function UnlockScreen({ offersReset = true }: { offersReset?: boolean }) 
 
   useLayoutEffect(() => {
     dropNewWalletRequest()
-    // Ask as the screen mounts. Dismissing the prompt leaves the buttons as they were.
-    if (takePasskeyPrompt() && canUsePasskey && document.hasFocus()) unlockWithPasskey(false)
+
+    // Chrome can mount the toolbar popup before it gives the window focus.
+    const prompt = () => unlockWithPasskey(false)
+    if (takePasskeyPrompt() && canUsePasskey) {
+      if (document.hasFocus()) prompt()
+      else window.addEventListener('focus', prompt, { once: true })
+    }
 
     return () => {
+      window.removeEventListener('focus', prompt)
       mounted.current = false
     }
   }, [])
