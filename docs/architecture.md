@@ -358,6 +358,8 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   A private-key, Ledger or miniscript wallet has no phrase to show.
 - Unlocking this way skips Argon2id, so it is faster than the password.
 - A page that opens locked (the popup, the side panel or an approval window) asks for a passkey by itself, once, when the vault has one and the page has focus.
+  `UnlockScreen` asks as it mounts if the page already has focus.
+  Chrome can give the toolbar popup focus after it mounts, so the screen waits for the first focus event in that case and stops waiting if it closes.
   Dismissing it leaves the buttons and the password field as they were, with no error.
   A lock while a page stays open, such as the side panel's **Lock now** or the auto-lock, waits for a click instead.
 
@@ -393,7 +395,8 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
 ### Unlocked state
 
 - While the wallet is unlocked, the DEK is the only secret in `chrome.storage.session`, besides the hash-lock secrets of a send under review (section 9), and no content script reads either storage area (section 12, **Page boundary**).
-  Besides those, it holds what Saffron keeps for the browser session only, such as the last read of each address of the wallet read last, which lists the wallet's addresses and so is never written to disk (section 7, **Address history**).
+  It also holds the last reads of the most recently checked wallet's addresses (section 7, **Address history**).
+  That history cache stays in memory and session storage.
   Locking removes everything there except the kept snapshots (section 13), the Wallets list's totals and the site documents (section 4): the popup's memory, paused sites and the addresses' last reads go with it.
   A send under review whose plan was still being stored when Saffron locked is removed again, secrets and all, and fails as locked, as a read of the wallet state or of a wallet's key that a lock crosses does (`watchForLock`).
   A private key whose script type was still being read from the network when Saffron locked fails as locked too, so one given to a vault that was reset meanwhile is added to no vault opened since (`addPrivateKeyWallet`).
@@ -2522,7 +2525,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     Its connection stays in **Connected sites** until the user removes it, and answers again once Saffron reads another ord server.
   - Neither storage area answers a content script.
     A content script runs in its page's renderer, so code that takes that renderer over can call whatever Chrome lets the content script call, and the bridge is in every page.
-    Chrome opens `chrome.storage.local` to content scripts unless told otherwise, and it holds the sealed vault, wallet state and snapshots, and the settings in the clear (the servers, the trusted portals, the auto-lock time), which Saffron uses as it reads them.
+    Chrome opens `chrome.storage.local` to content scripts unless told otherwise, and it holds the sealed vault, wallet state, derived addresses and snapshots, and the settings in the clear (the servers, the trusted portals, the auto-lock time), which Saffron uses as it reads them.
     So the service worker closes it to them as it starts, and `chrome.storage.session` too, which Chrome closes by default (`setAccessLevel('TRUSTED_CONTEXTS')` in `entrypoints/background.ts`).
 - **Approval-time review** (Phase 3; `signMiniscriptTransaction` is reviewed as section 9 says).
   Saffron decodes a site's PSBT locally (`site-psbt.ts` in core) and trusts nothing it says about the wallet's coins:
@@ -2735,11 +2738,14 @@ How the snapshot works:
 
 - A seed or Ledger wallet's sync keeps the first 128 addresses the worker derived for that wallet and network, up to about 60 KB sealed (`maximumKeptAddresses` in `background/state/derived-addresses.ts`).
   This covers the three 20-address windows of a routine scan and leaves room for used addresses.
-  The worker keeps one such copy in `chrome.storage.session` under `sessionKeys.derivedAddresses`, separate from the snapshot, and writes it only when the account or the number of addresses kept changes.
+  The worker keeps one such copy for the last seed or Ledger account synced in `chrome.storage.local` under `localKeys.derivedAddresses`, separate from the snapshot.
+  It writes it only when the account or the number of addresses kept changes.
   Since **Receive** and change use the same addresses, the vault's data key seals the wallet ID and network together with the addresses, public keys, scripts and paths.
-  When Chrome starts the worker again, `restoreDerivedAddresses` opens and authenticates them alongside the wallet state, in time for the first screen's primary protected address and the first sync.
-  The worker derives any missing addresses as usual.
-  A lock, wallet removal or change of chain servers drops the session copy.
+  A lock clears the worker's seed and Ledger address maps and leaves the sealed copy in place.
+  After an unlock, a browser restart or a worker restart, `restoreDerivedAddresses` authenticates and opens it alongside the wallet state, in time for the first screen's primary protected address and the first sync.
+  If the format differs from `derivedAddressFormat`, the worker derives the addresses again, as it does for any missing ones.
+  Every sync still checks the full scan windows against Esplora (section 6).
+  Removing a wallet, changing chain servers or resetting Saffron drops the sealed copy.
 - After each successful sync, the service worker writes a ready-to-render snapshot (balances, coins, inscriptions, recent activity, and what the collections API last answered, section 7) to `chrome.storage.session`.
   The service worker answers `app.state`, unlocks and wallet switches without the snapshot (`RemoteAppState`), so cached first paints and metadata refreshes never send the snapshot through runtime messaging (a subsequent `wallet.sync` still returns the synced snapshot).
   Once unlocked, a wallet page reads the active wallet's snapshot directly from `chrome.storage.session` (the approval window skips it and reads only metadata), then watches session storage for updates and removals (`storage.session.onChanged`, so the sealed snapshots written to local storage never reach it).
@@ -2775,7 +2781,7 @@ How the snapshot works:
 - Five end-to-end checks hold part of the budget (`e2e/performance.spec.ts`): the popup's first paint and balance with the service worker running, its first paint with the service worker stopped, its first paint of a Send draft it opens again on, which must show Send by then, the size of the scripts the sandbox page and a wallet page start with, plus the sandbox page's stylesheet (`startingScriptBytes` and `startingStyleBytes` in `e2e/built-scripts.ts`, each of which fails for a page that names none), and that each wallet page names its app's scripts (`appScriptsLeftToFetch`, which fails for a page that imports none).
   On CI's shared runners, which draw about twice as slowly, the time budgets are three times as long (`runnerSlowdown`), so there they catch only a paint that got much slower.
   A test in core fails if loading it builds a taproot output (`packages/core/test/load-cost.test.ts`): that multiplies a curve point, which takes milliseconds in every page and keeps core's code in the sandbox page's script.
-- At rest, besides the sealed snapshots, only address indexes (used, issued, reserved, the last receive index scanned, and the ordinals ones added and chosen), whether a sync has scanned the account yet, locks, coin labels, the connected sites, the sends Saffron built and the marks of SVGs that drew too long persist, in the encrypted wallet state.
+- At rest, besides the sealed snapshots and derived addresses, only address indexes (used, issued, reserved, the last receive index scanned, and the ordinals ones added and chosen), whether a sync has scanned the account yet, locks, coin labels, the connected sites, the sends Saffron built and the marks of SVGs that drew too long persist, in the encrypted wallet state.
 
 ## 14. Networks
 

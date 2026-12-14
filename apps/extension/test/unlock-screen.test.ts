@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import { settleMilliseconds } from '../src/ui/hooks/settled-window'
 import { UnlockScreen } from '../src/ui/pages/popup/unlock-screen'
+import * as webauthn from '../src/ui/passkeys/webauthn'
+import * as app from '../src/ui/stores/app'
 import { appState, clearUnlockedState, refreshAppState } from '../src/ui/stores/app'
 import {
   buttonNamed,
@@ -60,6 +62,55 @@ describe('the unlock screen as it shows', () => {
   afterEach(async () => {
     vi.useRealTimers()
     await show(null)
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(document, 'hasFocus')
+  })
+
+  function offerPasskey() {
+    vi.spyOn(app, 'takePasskeyPrompt').mockReturnValueOnce(true)
+    vi.spyOn(webauthn, 'passkeysSupported').mockReturnValue(true)
+    const prompt = vi.spyOn(webauthn, 'evaluatePasskey').mockRejectedValue(new Error('Dismissed'))
+    const passkeys = [{ credentialId: 'id', prfSalt: 'salt', label: 'Key', createdAt: 1 }]
+    appState.value = { ...locked, vault: { ...locked.vault, passkeys } }
+
+    return { prompt, passkeys }
+  }
+
+  it('starts the automatic passkey prompt before the first frame when focused', async () => {
+    vi.useFakeTimers()
+    document.hasFocus = () => true
+    const { prompt, passkeys } = offerPasskey()
+
+    await showBeforeAFrame(h(UnlockScreen, { offersReset: true }))
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(passkeys)
+    expect(screen().textContent).not.toContain('Dismissed')
+  })
+
+  it('asks once on first focus when the screen mounted without it', async () => {
+    document.hasFocus = () => false
+    const { prompt, passkeys } = offerPasskey()
+
+    await show(h(UnlockScreen, { offersReset: true }))
+    expect(prompt).not.toHaveBeenCalled()
+
+    document.hasFocus = () => true
+    await act(() => {
+      window.dispatchEvent(new window.Event('focus'))
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(passkeys)
+    expect(screen().textContent).not.toContain('Dismissed')
+  })
+
+  it('cancels the pending prompt if the unlock screen closes before focus', async () => {
+    document.hasFocus = () => false
+    const { prompt } = offerPasskey()
+
+    await show(h(UnlockScreen, { offersReset: true }))
+    await show(null)
+    document.hasFocus = () => true
+    window.dispatchEvent(new window.Event('focus'))
+    expect(prompt).not.toHaveBeenCalled()
   })
 
   it('takes the keyboard for the password before a frame is drawn, so keys typed at once land in it', async () => {

@@ -1,5 +1,5 @@
 import { Button, Notice, SaffronMark, TextInput } from '@saffron/ui'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { RemoteAppState } from '../../../shared/wallet-types'
 import { HeroLayout } from '../../components/hero-layout'
 import { evaluatePasskey, passkeysSupported } from '../../passkeys/webauthn'
@@ -24,16 +24,20 @@ export function UnlockScreen({ offersReset = true }: { offersReset?: boolean }) 
   const passkeys = vault?.passkeys ?? []
   const canUsePasskey = passkeys.length > 0 && passkeysSupported()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     dropNewWalletRequest()
+
+    // Chrome can mount the toolbar popup before it gives the window focus.
+    const prompt = () => unlockWithPasskey(false)
+    if (takePasskeyPrompt() && canUsePasskey) {
+      if (document.hasFocus()) prompt()
+      else window.addEventListener('focus', prompt, { once: true })
+    }
+
     return () => {
+      window.removeEventListener('focus', prompt)
       mounted.current = false
     }
-  }, [])
-
-  // The prompt a page opens with may simply be dismissed, which leaves the buttons as they were.
-  useEffect(() => {
-    if (takePasskeyPrompt() && canUsePasskey && document.hasFocus()) unlockWithPasskey(false)
   }, [])
 
   async function finishUnlock(

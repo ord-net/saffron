@@ -1,20 +1,22 @@
 import { openJson, type SealedBox, sealJson } from '@saffron/vault'
-import { sessionKeys } from '../../shared/storage-keys'
+import { localKeys } from '../../shared/storage-keys'
 import { onLock, sessionSealKey, type UnlockedSession } from '../services/session'
 import type { WalletAddress } from '../services/wallet-addresses'
-import { readStorage, removeStorage, writeSession } from '../storage/extension-storage'
+import { readStorage, removeStorage, writeStorage } from '../storage/extension-storage'
 
 // Standard accounts only. Each map grows by one entry per new chain and index.
 type Derivations = Map<string, WalletAddress>
-type KeptDerivations = { account: string; entries: [string, WalletAddress][] }
+type KeptDerivations = { format: number; account: string; entries: [string, WalletAddress][] }
 
 const accounts = new Map<string, Derivations>()
 // About 60 KB sealed, enough for three gap windows and a few dozen used addresses.
 export const maximumKeptAddresses = 128
-const key = sessionKeys.derivedAddresses
+const key = localKeys.derivedAddresses
+const derivedAddressFormat = 1
 let saved: { account: string; count: number } | null = null
 
 onLock(() => {
+  accounts.clear()
   saved = null
 })
 
@@ -27,22 +29,22 @@ export function derivedAddressesFor(account: string): Derivations {
   return addresses
 }
 
-// These addresses also go to Receive and change. Authenticate the account and its entries
-// together before using any of them, even though Chrome keeps them only in session storage.
+// Receive and change use these addresses too. Authenticate the account and its entries
+// together and only reuse a format whose paths and scripts this build understands.
 export async function restoreDerivedAddresses(
   session: UnlockedSession,
   lockedSince: () => boolean,
 ): Promise<void> {
-  const box = await readStorage<SealedBox>('session', key)
+  const box = await readStorage<SealedBox>('local', key)
   if (!box) return
 
-  const { account, entries } = await openJson<KeptDerivations>(
+  const { format, account, entries } = await openJson<KeptDerivations>(
     await sessionSealKey(session),
     session.vaultId,
     key,
     box,
   )
-  if (lockedSince()) return
+  if (lockedSince() || format !== derivedAddressFormat) return
 
   const addresses = derivedAddressesFor(account)
   for (const [path, address] of entries) addresses.set(path, address)
@@ -69,17 +71,17 @@ export async function keepDerivedAddresses(
   }
 
   const box = await sealJson(await sessionSealKey(session), session.vaultId, key, {
+    format: derivedAddressFormat,
     account,
     entries,
   } satisfies KeptDerivations)
   if (lockedSince()) return
 
-  await writeSession(key, box)
-  if (lockedSince()) return forgetDerivedAddresses()
-  saved = { account, count }
+  await writeStorage('local', key, box)
+  if (!lockedSince()) saved = { account, count }
 }
 
 export async function forgetDerivedAddresses(): Promise<void> {
   saved = null
-  await removeStorage('session', key)
+  await removeStorage('local', key)
 }

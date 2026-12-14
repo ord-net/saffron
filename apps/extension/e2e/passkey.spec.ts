@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test'
+import type { WxtBrowser } from 'wxt/browser'
 import { expect, test } from './fixtures'
 import {
   addVirtualAuthenticator,
@@ -14,12 +16,43 @@ test.beforeEach(async ({ page, extensionId }) => {
   await addVirtualAuthenticator(page)
 })
 
-test('creates a passkey-only vault and unlocks it with the passkey', async ({ page }) => {
+async function lockPasskeyVault(page: Page): Promise<void> {
   await backUpNewMnemonic(page)
   await page.getByRole('button', { name: /Use .*passkey instead/ }).click()
   await expect(page.getByTestId('total-balance')).toBeVisible({ timeout: 20_000 })
-
   await page.getByRole('button', { name: 'Lock' }).click()
+  await expect(page.getByRole('button', { name: 'Unlock with passkey' })).toBeEnabled()
+}
+
+test('the toolbar popup asks for a passkey on focus without a click', async ({ page }) => {
+  await lockPasskeyVault(page)
+
+  // Playwright sees the tab, but Chrome gives the toolbar popup its own window. The tab hears
+  // its initial app.state request before the unlock screen mounts, in time to dismiss WebAuthn.
+  const prompts = await page.evaluateHandle(async () => {
+    const { chrome } = globalThis as unknown as { chrome: WxtBrowser }
+    const focused: boolean[] = []
+    const watchPopup = () => {
+      const [popup] = chrome.extension.getViews({ type: 'popup' }) as Window[]
+      if (!popup) return
+
+      chrome.runtime.onMessage.removeListener(watchPopup)
+      popup.navigator.credentials.get = async () => {
+        focused.push(popup.document.hasFocus())
+        throw new DOMException('Dismissed', 'NotAllowedError')
+      }
+    }
+
+    chrome.runtime.onMessage.addListener(watchPopup)
+    await chrome.action.openPopup()
+    return focused
+  })
+
+  await expect.poll(() => prompts.jsonValue()).toEqual([true])
+})
+
+test('creates a passkey-only vault and unlocks it with the passkey', async ({ page }) => {
+  await lockPasskeyVault(page)
   await expect(page.getByLabel('Password')).toHaveCount(0)
   await page.getByRole('button', { name: 'Unlock with passkey' }).click()
   await expect(page.getByTestId('total-balance')).toBeVisible()
