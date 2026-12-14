@@ -185,6 +185,50 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
+describe('Inscriptions behind another Home tab', () => {
+  it('keeps drawn tiles across Activity and Coins until the last inscription leaves', async () => {
+    const drawn = await showDrawnTiles()
+
+    await click(buttonNamed('Activity'))
+    await click(buttonNamed('Coins'))
+
+    expect(tileFrames()).toHaveLength(pictures.length)
+    for (const frame of drawn) expect(frame.closest('[hidden]')).not.toBeNull()
+
+    await click(buttonNamed('Inscriptions'))
+
+    for (const [index, frame] of drawn.entries()) {
+      expect(tileFrames()[index]).toBe(frame)
+      expect(frame.closest('[hidden]')).toBeNull()
+    }
+
+    await click(buttonNamed('Activity'))
+    await land({ ...held, inscriptions: [] }, 100)
+
+    expect(buttonNamed('Inscriptions')).toBeUndefined()
+    expect(tileFrames()).toEqual([])
+  })
+
+  it('drops every frame when Send opens from Activity and waits for Inscriptions to return', async () => {
+    const drawn = await showDrawnTiles()
+
+    await click(buttonNamed('Activity'))
+    expect(tileFrames()).toHaveLength(pictures.length)
+
+    await open(send)
+    await vi.waitFor(() => expect(title()).toBe('Send bitcoin'))
+    expect(screen().querySelector('iframe')).toBeNull()
+
+    await back()
+    expect(selectedTab()).toBe('Activity')
+    expect(tileFrames()).toEqual([])
+
+    await click(buttonNamed('Inscriptions'))
+    expect(tileFrames()).toHaveLength(pictures.length)
+    expect(tileFrames().some((frame) => drawn.includes(frame))).toBe(false)
+  })
+})
+
 describe('Home, behind a screen opened from it', () => {
   it.each([
     ['Receive', receive, 'Receive'],

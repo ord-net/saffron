@@ -121,6 +121,17 @@ test('inscriptions render in the sandbox page, and HTML runs only in the detail 
     await page.getByTestId(`inscription-${picture}`).locator('iframe').elementHandle()
   )?.contentFrame()
 
+  await test.step('the gallery keeps its drawn frame across Home tabs', async () => {
+    const tile = page.getByTestId(`inscription-${picture}`)
+
+    await page.getByRole('tab', { name: 'Activity' }).click()
+    await expect(tile).toBeHidden()
+    await page.getByRole('tab', { name: 'Coins' }).click()
+    await expect(tile).toBeHidden()
+    await showInscription(page, picture)
+    expect(drawnTile?.isDetached()).toBe(false)
+  })
+
   await test.step("the detail view frames ord's preview inside the sandbox page", async () => {
     await page.getByTestId(`inscription-${html}`).click()
     await expect(page.getByText('Untrusted code made by the inscriber')).toBeVisible()
