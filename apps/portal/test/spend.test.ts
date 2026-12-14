@@ -315,6 +315,30 @@ describe('proposal views', () => {
     expect(signedLate?.heldChange).toBe(changeIndexOf(first))
   })
 
+  it('indexes unrelated coins once for a batch of proposals and again on a new read', async () => {
+    const chain = new FakeChain({ analysis, lanes })
+    const coin = chain.coin('receive', 1, 100_000n)
+    const read = chain.read([coin])
+    const proposals = [10_000n, 20_000n].map((amount) =>
+      draftProposal(draft({ kind: 'bitcoin', amount }), { analysis, network, read, views: [] }),
+    )
+    const other = chain.coin('receive', 1, 50_000n)
+    const txid = vi.fn(() => other.txid)
+    const unrelated = {
+      ...other,
+      get txid() {
+        return txid()
+      },
+    }
+    const views = await chain.views(proposals, { ...read, coins: [coin, unrelated] })
+
+    expect(views.some((view) => view.status.kind === 'collecting')).toBe(true)
+    expect(txid).toHaveBeenCalledTimes(1)
+    const next = await chain.views(proposals, { ...read, coins: [unrelated] })
+    expect(next.every((view) => view.status.kind === 'invalid')).toBe(true)
+    expect(txid).toHaveBeenCalledTimes(2)
+  })
+
   it('views proposals a few at a time', async () => {
     const chain = new FakeChain({ analysis, lanes })
     const read = chain.read([chain.coin('receive', 1, 100_000n)])
@@ -1874,7 +1898,7 @@ describe('new proposals', () => {
     expect(reopened.map((view) => view.status.kind)).toEqual(['replaced', 'collecting'])
   })
 
-  it('finalizes once two signers sign', async () => {
+  it('finalizes when the second signer sees the first signature already posted', async () => {
     const chain = new FakeChain({ analysis, lanes })
     const read = chain.read([chain.coin('receive', 1, 100_000n)])
     const proposal = draftProposal(draft({ kind: 'bitcoin', amount: 20_000n }), {
@@ -1884,13 +1908,13 @@ describe('new proposals', () => {
       views: [],
     })
     const txid = transactionIdOf(proposal.transaction)
-    const [open] = await chain.views([proposal], read)
+    const first = await signaturesFor(proposal, read, chain)
+    const [collecting] = (await chain.views([proposal, first], read)) as [ProposalView]
+    expect(collecting.status.kind).toBe('collecting')
+    const second = await signed(collecting, 2)
+    expect(second).toHaveLength(1)
     const [ready] = await chain.views(
-      [
-        proposal,
-        { kind: 'signatures', txid, signatures: await signed(open as ProposalView, 0) },
-        { kind: 'signatures', txid, signatures: await signed(open as ProposalView, 2) },
-      ],
+      [proposal, first, { kind: 'signatures', txid, signatures: second }],
       read,
     )
     const finished = ready?.open

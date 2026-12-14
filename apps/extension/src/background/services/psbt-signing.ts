@@ -10,8 +10,11 @@ import {
   type VerifiedTransaction,
 } from '@saffron/chain'
 import {
+  addressOfScript,
   assertUnlockedSiteInputs,
   type ChainCoin,
+  type CoinLookup,
+  coinLookup,
   committedSiteOutputs,
   type InputSignature,
   isCoinbaseTransaction,
@@ -62,7 +65,7 @@ import { rethrowAsChainRead, siteSync } from './site-sync'
 import { siteWindow } from './site-window'
 import { staleError } from './stale-review'
 import { freshSyncResult, invalidateSync } from './sync'
-import { walletAddresses } from './wallet-addresses'
+import { outputTypesOf, walletAddresses, walletMatchesOutputTypes } from './wallet-addresses'
 
 export type SitePsbtRequest = {
   psbt: Uint8Array
@@ -217,7 +220,7 @@ export async function reviewSitePsbts(
     pendingOutpoints({ walletId: record.id, network }),
   ])
   const accountState = accountStateFor(state, record.id, network)
-  const coins = read.utxos.filter((coin) => !pending.has(outpointOf(coin)))
+  const coins = coinLookup(read.utxos.filter((coin) => !pending.has(outpointOf(coin))))
   const ownAddress = await ownAddressesForAccount(read.addresses, accountState)
   const context = {
     lockedOutpoints: new Set(accountState.lockedOutpoints),
@@ -231,7 +234,7 @@ export async function reviewSitePsbts(
     read.addresses,
     ownAddress,
     pending,
-    new Map(coins.map((coin) => [outpointOf(coin), coin])),
+    coins,
     (request, transaction, batchOutputs) =>
       parseSitePsbt(request, transaction, batchOutputs, { record, context, coins }),
     (group, batchOutputs) =>
@@ -312,15 +315,13 @@ function parseSitePsbt(
     record,
     context,
     coins,
-  }: { record: WalletRecord; context: SitePsbtCheck['context']; coins: WalletUtxo[] },
+  }: { record: WalletRecord; context: SitePsbtCheck['context']; coins: CoinLookup },
 ): ParsedSitePsbt {
   const site = readSitePsbt({
     psbt: request.psbt,
     toSign: request.toSign,
     transaction,
-    coins: batchOutputs.size
-      ? [...coins, ...[...batchOutputs.values()].flatMap(({ coin }) => coin ?? [])]
-      : coins,
+    coins: (point) => batchOutputs.get(point)?.coin ?? coins(point),
   })
   const needsInputCoins = site.signsTaproot || record.kind === 'ledger'
   const fundingParents = new Map(site.suppliedParents)
@@ -399,10 +400,27 @@ async function reviewPsbtGroup(
       .map((coin) => coin.txid),
   )
 
-  const needsOtherWallets = parsed.some(
-    ({ site }) => site.requiresPreviousOutputs && site.otherInputs.length > 0,
-  )
-  const [coinFundingHexes, allPreviousOutputs, otherWallets] = await withFundingReads(
+  const needsOtherWallets =
+    state.wallets.some((wallet) => wallet.id !== record.id) &&
+    parsed.some(({ site }) => site.requiresPreviousOutputs && site.otherInputs.length > 0)
+
+  function otherInputWallets(outputs: ReadonlyMap<string, PreviousOutput>) {
+    const owners = new Set<string>()
+    for (const { site } of parsed) {
+      for (const { outpoint, coin } of site.otherInputs) {
+        const previous = batchOutputs.get(outpoint)?.previous ?? outputs.get(outpoint)
+        if (previous) {
+          const address = addressOfScript(hex.decode(previous.scriptPubKey), networks[network])
+          if (address) owners.add(address)
+        }
+        // An optional input in the same group may be known only from the wallet's read.
+        if (coin) owners.add(coin.address)
+      }
+    }
+    return otherWalletsOf(state, record, network, owners)
+  }
+
+  const [coinFundingHexes, allPreviousOutputs, otherWalletName] = await withFundingReads(
     (trackRead) => {
       const sharedClients =
         sharedTxids.size > 0
@@ -412,22 +430,24 @@ async function reviewPsbtGroup(
             }))
           : undefined
 
+      const funding = prepareSiteCoinPreviousTransactions(
+        allSigningCoins,
+        network,
+        record.kind === 'ledger',
+        trackRead,
+        sharedClients,
+      ).catch(rethrowAsChainRead)
+      const previousOutputs = loadPreviousOutputs(
+        allReadOutpoints,
+        network,
+        { suppliedParents, skipTransactionLimit: true },
+        trackRead,
+        sharedClients,
+      )
       return Promise.all([
-        prepareSiteCoinPreviousTransactions(
-          allSigningCoins,
-          network,
-          record.kind === 'ledger',
-          trackRead,
-          sharedClients,
-        ).catch(rethrowAsChainRead),
-        loadPreviousOutputs(
-          allReadOutpoints,
-          network,
-          { suppliedParents, skipTransactionLimit: true },
-          trackRead,
-          sharedClients,
-        ),
-        needsOtherWallets ? otherWalletsOf(state, record, network) : null,
+        funding,
+        previousOutputs,
+        needsOtherWallets ? previousOutputs.then(otherInputWallets) : noOtherWallet,
       ])
     },
   )
@@ -475,7 +495,7 @@ async function reviewPsbtGroup(
       context,
       network: networks[network],
       ownAddress,
-      otherWalletName: otherWallets ?? noOtherWallet,
+      otherWalletName,
       forBroadcast,
     })
     const parentCounts = new Map<number, number>()
@@ -514,12 +534,17 @@ export async function otherWalletsOf(
   state: WalletState,
   active: WalletRecord,
   network: WalletNetwork,
+  owners: Iterable<string>,
 ): Promise<OtherWallets> {
+  // Scan a matching lane to its usual limit even on a hit. The work a site can time must
+  // not depend on whether another wallet owns this particular coin.
+  const outputTypes = outputTypesOf(owners, networks[network])
   const others = state.wallets.filter(
     (wallet) =>
       wallet.id !== active.id &&
       wallet.kind !== 'miniscript' &&
-      (wallet.kind !== 'ledger' || wallet.network === network),
+      (wallet.kind !== 'ledger' || wallet.network === network) &&
+      walletMatchesOutputTypes(wallet, outputTypes),
   )
   const lookups = await Promise.all(
     others.map(async (wallet) => ({
@@ -527,6 +552,7 @@ export async function otherWalletsOf(
       ownAddress: await ownAddressesForAccount(
         await walletAddresses(wallet, networks[network]),
         accountStateFor(state, wallet.id, network),
+        { outputTypes },
       ),
     })),
   )

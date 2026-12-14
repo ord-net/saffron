@@ -87,7 +87,9 @@ export function chainAddresses(
   return null
 }
 
-export type AddressTargets = { addresses: ReadonlySet<string>; network: BitcoinNetwork }
+export type AddressTargets =
+  | { addresses: ReadonlySet<string>; network: BitcoinNetwork }
+  | { outputTypes: ReadonlySet<OutputType> }
 
 // The addresses a wallet knows as its own. A single-address wallet's one address holds its
 // inscriptions too, so it reads as the ordinals address.
@@ -102,8 +104,13 @@ export async function ownAddressesAtIndexes(
     return (address) => (address === addresses.ordinals(0).address ? single : null)
   }
 
-  const pending = targets && new Set(targets.addresses)
-  const types = targets && outputTypesOf(targets.addresses, targets.network)
+  const exact = targets && 'addresses' in targets ? targets : undefined
+  const pending = exact && new Set(exact.addresses)
+  const types =
+    targets &&
+    ('outputTypes' in targets
+      ? targets.outputTypes
+      : outputTypesOf(targets.addresses, targets.network))
   const entries = ownAddressEntries(
     {
       ordinalsChain: addresses.ordinalsChain,

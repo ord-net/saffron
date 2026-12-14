@@ -7,6 +7,7 @@ import {
   attachPreviousTransactions,
   buildBitcoinSend,
   buildInscriptionSend,
+  checkedFundingBase64,
   networks,
   outpointOf,
   signPlan,
@@ -48,6 +49,36 @@ function withoutPreviousTransaction(utxo: WalletUtxo): WalletUtxo {
 }
 
 describe('signPlan', () => {
+  it('checks every SegWit v0 input against its saved funding transaction again at signing', () => {
+    const second = signableUtxo(1, keys.receive, 40_000n, { vout: 1 })
+    const first = { ...second, vout: 0, value: 1_000n }
+    const nested = signableUtxo(2, keys.nested, 20_000n)
+    const inputs = [second, first, nested]
+    const bare = inputs.map(withoutPreviousTransaction)
+    const fundingBase64 = checkedFundingBase64(
+      bare,
+      new Map([nested, second].map((coin) => [coin.txid, coin.previousTransactionHex ?? ''])),
+    )
+    const plan = { ...sendAll(bare), fundingBase64 }
+
+    expect(signPlan(plan, privateKeys, network)).toEqual(
+      signPlan(sendAll(inputs), privateKeys, network),
+    )
+    expect(() => signPlan({ ...plan, fundingBase64: [] }, privateKeys, network)).toThrow(
+      'needs its previous transaction',
+    )
+    expect(() =>
+      signPlan({ ...plan, fundingBase64: fundingBase64.toReversed() }, privateKeys, network),
+    ).toThrow("The previous transaction of input 0 isn't")
+
+    const overstated = bare.map((coin, index) =>
+      index === 1 ? { ...coin, value: coin.value + 1n } : coin,
+    )
+    expect(() => signPlan({ ...sendAll(overstated), fundingBase64 }, privateKeys, network)).toThrow(
+      "isn't what its previous transaction pays",
+    )
+  })
+
   it('signs p2wpkh, p2tr and p2sh-p2wpkh inputs into a final transaction', () => {
     const plan = sendAll(mixedInputs)
     const signed = signPlan(plan, privateKeys, network)

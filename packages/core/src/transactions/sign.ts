@@ -212,7 +212,7 @@ function checkedTransaction(
 ): Transaction {
   const transaction = checkedPlanTransaction(plan, psbtBase64, network)
 
-  assertPreviousTransactions(transaction, plan.inputs)
+  assertPreviousTransactions(transaction, plan.inputs, plan.fundingBase64)
 
   return transaction
 }

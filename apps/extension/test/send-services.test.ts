@@ -2,8 +2,10 @@ import {
   changeWindowFullMessage,
   gapLimit,
   mayHaveGoneOutMessage,
+  readPsbt,
   transactionIdOf,
 } from '@saffron/core'
+import { base64 } from '@scure/base'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import { scanMoreActiveAddresses } from '../src/background/services/address-scan'
@@ -15,6 +17,7 @@ import {
   checkActivityFirst,
   confirmSend,
   expiredMessage,
+  type PendingPlan,
   planLifetimeMilliseconds,
   popupReview,
   prepareBitcoinSend,
@@ -33,6 +36,7 @@ import {
   selectWallet,
 } from '../src/background/services/wallets'
 import { updateAccountState } from '../src/background/state/state-store'
+import { decodeBigintJson } from '../src/background/storage/bigint-json'
 import { sessionKeys } from '../src/shared/storage-keys'
 import { maximumSyncAgeMilliseconds } from '../src/shared/sync-age'
 import { acceptedBroadcast, esploraUrl, externalAddress, type FakeChain } from './fake-chain'
@@ -334,6 +338,46 @@ describe('confirming a review', () => {
 })
 
 describe('previous transactions', () => {
+  it('keeps a shared funding transaction once and checks it after the worker restarts', async () => {
+    const address = await paymentAddress('receive', 0)
+    chain.payIn(
+      Array.from({ length: 20 }, () => ({ address, value: 10_000n })),
+      true,
+    )
+    const preview = await send('max')
+    const key = sessionKeys.pendingPlan
+    const encoded = (await fakeBrowser.storage.session.get(key))[key]
+    if (typeof encoded !== 'string') throw new Error('Expected a pending plan')
+    const { plan } = decodeBigintJson<PendingPlan>(encoded)
+    const transaction = readPsbt(base64.decode(plan.psbtBase64))
+
+    expect(plan.inputs).toHaveLength(20)
+    expect(plan.fundingBase64).toHaveLength(1)
+    for (const index of plan.inputs.keys()) {
+      expect(transaction.getInput(index).nonWitnessUtxo).toBeUndefined()
+    }
+
+    await restartServiceWorker()
+    const worker = await import('../src/background/services/send')
+    expect((await worker.confirmSend(preview.planId)).txid).toMatch(/^[0-9a-f]{64}$/)
+    expect(chain.requests.filter((url) => url.endsWith('/hex'))).toHaveLength(1)
+  })
+
+  it('checks the amount of every output from the same funding transaction before review', async () => {
+    const address = await paymentAddress('receive', 0)
+    const txid = chain.payIn(
+      [
+        { address, value: 10_000n },
+        { address, value: 10_000n },
+      ],
+      true,
+    )
+    chain.misstateValue(`${txid}:1`, 20_000n)
+
+    await expect(send('max')).rejects.toThrow("isn't what its previous transaction pays")
+    expect(broadcastCount()).toBe(0)
+  })
+
   it('fetches them only for the inputs coin selection picked, then signs', async () => {
     const picked = chain.fund(await paymentAddress('receive', 0), 50_000n)
     const skipped = chain.fund(await paymentAddress('receive', 0), 40_000n)

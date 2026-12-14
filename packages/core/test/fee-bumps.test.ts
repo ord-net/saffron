@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildCancel,
   buildChild,
@@ -219,6 +219,57 @@ describe('buildSpeedUp', () => {
     expect(plan.placements[0]?.sats).toEqual([
       { outputIndex: 1, offset: 0n, start: 0n, length: 10_000n },
     ])
+  })
+
+  it('checks the funding pool once and keeps protected SATS at their offset in change', () => {
+    const locked = walletUtxo(16, keys.receive, 1_000n)
+    const replaced: ReplacedSend = {
+      inputs: [payment, locked, walletUtxo(17, keys.receive, 1_000n)],
+      outputs: [
+        { address: external.segwit, value: 45_000n },
+        { address: keys.change.address, value: 6_580n },
+      ],
+      virtualSize: 277,
+      parent: null,
+      change: 1,
+    }
+    const lockedOutpoints = new Set([outpointOf(locked)])
+    const checked = vi.spyOn(lockedOutpoints, 'has')
+    const small = Array.from({ length: 12 }, (_, index) =>
+      walletUtxo(20 + index, keys.secondReceive, 857n),
+    )
+    const plan = buildSpeedUp({ ...options(replaced, 10, small), context: { lockedOutpoints } })
+
+    expect(plan.inputs).toEqual([...replaced.inputs, ...small.slice(0, 10)])
+    expect(plan.outputs[1]?.value).toBe(6_000n)
+    expect(plan.placements[0]?.sats).toEqual([
+      { outputIndex: 1, offset: 5_000n, length: 1_000n, start: 0n },
+    ])
+    expect(checked).toHaveBeenCalledTimes(replaced.inputs.length + small.length)
+    expect(() =>
+      buildSpeedUp({ ...options(replaced, 10, small.slice(0, 9)), context: { lockedOutpoints } }),
+    ).toThrow(speedUpMovesMessage)
+  })
+
+  it('adds another coin when the change that would keep protected SATS is dust', () => {
+    const locked = walletUtxo(16, keys.receive, 45_100n)
+    const replaced: ReplacedSend = {
+      inputs: [locked, walletUtxo(17, keys.receive, 1_100n)],
+      outputs: [
+        { address: external.segwit, value: 45_000n },
+        { address: keys.change.address, value: 780n },
+      ],
+      virtualSize: 209,
+      parent: null,
+      change: 1,
+    }
+    const extra = walletUtxo(18, keys.secondReceive, 600n)
+    const plan = buildSpeedUp({
+      ...options(replaced, 5, [extra]),
+      context: { lockedOutpoints: new Set([outpointOf(locked)]) },
+    })
+    expect(plan.inputs).toEqual([...replaced.inputs, extra])
+    expect(plan.outputs[1]?.value).toBe(415n)
   })
 
   it('keeps the coin of a child it replaces where the child put it', () => {

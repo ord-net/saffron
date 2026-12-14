@@ -155,6 +155,47 @@ beforeEach(async () => {
 
 afterEach(stopWatching)
 
+it('looks up a batch of PSBTs without scanning unrelated coins for each one', async () => {
+  const address = await ordinalsAddress()
+  chain.payIn(
+    Array.from({ length: 5 }, () => ({ address, value: 10_000n })),
+    true,
+  )
+  invalidateSync()
+  const { utxos } = await syncActiveWallet()
+  const other = utxos.at(-1)
+  if (!other) throw new Error('Expected coins')
+  const txid = vi.fn(() => other.txid)
+  utxos[utxos.length - 1] = {
+    ...other,
+    get txid() {
+      return txid()
+    },
+  }
+  const requests = utxos.slice(0, 4).map((coin) => {
+    const transaction = new Transaction()
+    transaction.addInput(inputOf(coin, { sighashType: listingSighash }))
+    pay(transaction, externalAddress, 50_000n)
+    return { psbt: transaction.toPSBT(), toSign: null, finalize: false }
+  })
+
+  const reviews = await reviewSitePsbts(await requireActiveWallet(), 'regtest', requests)
+  expect(reviews.map(({ site }) => site.signing[0]?.coin)).toEqual(utxos.slice(0, 4))
+  expect(txid.mock.calls.length).toBeLessThan(requests.length)
+})
+
+it('skips a cold standard receive window when only Taproot outputs were paid', async () => {
+  const state = await loadWalletState()
+  const target = await ordinalsAddress()
+  const derive = vi.spyOn(core, 'paymentAddress')
+  try {
+    expect(await localPayouts(state, 'regtest', [{ address: target }], 'reserve')).toEqual([])
+    expect(derive.mock.calls.length).toBeLessThanOrEqual(1)
+  } finally {
+    derive.mockRestore()
+  }
+})
+
 it.each(['native', 'wrapped'])(
   'signs a lot settlement with %s buyer funding and its payout child',
   async (type) => {
@@ -1377,6 +1418,43 @@ describe('signing for a private key wallet', () => {
 // signature beside it. A refusal would tell the site the coin is the user's, so only the window
 // says so.
 describe("a coin of another of Saffron's wallets", () => {
+  it.each(['ordinals', 'receive'] as const)(
+    'checks the whole %s window without deriving unrelated addresses',
+    async (lane) => {
+      const other = await requireActiveWallet()
+      const index = gapLimit * 2
+      const owner =
+        lane === 'ordinals' ? await ordinalsAddress(index) : await paymentAddress('receive', index)
+      await updateAccountState(other.id, 'regtest', (account) => ({
+        ...account,
+        usedOrdinalsIndexes: [gapLimit],
+        reservedReceiveIndexes: [gapLimit],
+      }))
+      await addPrivateKeyWallet({
+        name: 'Spending',
+        privateKey: '03'.padStart(64, '0'),
+        scriptType: 'p2wpkh',
+      })
+      const funding = await coin(chain.fund(await ordinalsAddress(), 100_000n))
+      const [txid = '', indexText] = chain.fund(owner, 10_000n).split(':')
+      const transaction = new Transaction()
+      transaction.addInput(inputOf(funding))
+      transaction.addInput({ txid, index: Number(indexText) })
+      pay(transaction, externalAddress, 109_000n)
+      const request = { psbt: transaction.toPSBT(), toSign: null, finalize: false }
+      const derive = vi.spyOn(core, lane === 'ordinals' ? 'paymentAddress' : 'ordinalsAddress')
+      try {
+        const [item] = await reviewSitePsbts(await requireActiveWallet(), 'regtest', [request])
+        expect(item?.review.ownNotices).toContainEqual(
+          expect.stringContaining(`Input 1 is a coin of ${other.name}`),
+        )
+        expect(derive.mock.calls.length).toBeLessThanOrEqual(2)
+      } finally {
+        derive.mockRestore()
+      }
+    },
+  )
+
   async function completingOtherListing() {
     const lister = await requireActiveWallet()
     const listedOutpoint = chain.fund(await ordinalsAddress(), 10_000n)

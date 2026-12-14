@@ -4,7 +4,7 @@ import { RawOldTx } from '@scure/btc-signer/script.js'
 import { equalBytes, hash160 } from '@scure/btc-signer/utils.js'
 import { parseAddress } from '../addresses/parse'
 import type { BitcoinNetwork } from '../networks'
-import type { WalletUtxo } from '../utxos/types'
+import type { CoinLookup } from '../utxos/types'
 import { inputUpdate } from './psbt'
 import { traceSatFlow } from './sat-flow'
 import type { SitePsbtReview } from './site-psbt'
@@ -22,7 +22,7 @@ export type PsbtParent = {
 // before using any output of this transaction as a wallet coin.
 export function psbtParent(
   transaction: Transaction,
-  coinAt: (outpoint: string) => WalletUtxo | undefined,
+  coinAt: CoinLookup,
   network: BitcoinNetwork,
 ): PsbtParent {
   const raw = RawOldTx.decode(transaction.unsignedTx)

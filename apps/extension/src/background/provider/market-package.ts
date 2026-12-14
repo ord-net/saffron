@@ -128,21 +128,22 @@ export async function reviewForMarket(
       ),
     review.kind === 'purchase' ? loadWalletState() : Promise.resolve(null),
   ])
+  const sellers = new Map<string, string>()
+  if (wallets) {
+    for (const { outpoint } of review.assets) {
+      const root = previousOutputs.get(outpoint)
+      const owner = root && addressOfScript(hex.decode(root.scriptPubKey), networks[network])
+      if (owner) sellers.set(outpoint, owner)
+    }
+  }
   const [sibling, pastWindow] = await Promise.all([
-    review.kind === 'purchase' && wallets ? otherWalletsOf(wallets, record, network) : null,
-    review.kind === 'purchase' && wallets
-      ? localPayouts(wallets, network, review.outputs, 'past-restore-window')
-      : [],
+    wallets ? otherWalletsOf(wallets, record, network, sellers.values()) : null,
+    wallets ? localPayouts(wallets, network, review.outputs, 'past-restore-window') : [],
   ])
 
   function sellingWallet(outpoint: string) {
-    const root = previousOutputs.get(outpoint)
-
-    if (!sibling || !root) return null
-
-    const owner = addressOfScript(hex.decode(root.scriptPubKey), networks[network])
-
-    return owner ? sibling(owner) : null
+    const owner = sellers.get(outpoint)
+    return owner && sibling ? sibling(owner) : null
   }
 
   const view: MarketView = {

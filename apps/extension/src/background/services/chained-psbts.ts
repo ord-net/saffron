@@ -1,5 +1,6 @@
 import {
   addressOfScript,
+  type CoinLookup,
   maximumInscriptionsPerCoin,
   networks,
   type OwnAddress,
@@ -56,7 +57,7 @@ export async function reviewChainedPsbts<
   addresses: WalletAddresses,
   ownAddress: (address: string) => OwnAddress | null,
   pending: ReadonlySet<string>,
-  walletCoins: ReadonlyMap<string, WalletUtxo>,
+  walletCoinAt: CoinLookup,
   parseRequest: (
     request: T,
     transaction: ReturnType<typeof readPsbt>,
@@ -107,7 +108,7 @@ export async function reviewChainedPsbts<
     const requested =
       request.toSign ??
       inputs.filter(({ point, parent, vout }) => {
-        if (walletCoins.has(point) || batchOutputs.get(point)?.coin) return true
+        if (walletCoinAt(point) || batchOutputs.get(point)?.coin) return true
         if (!parent || vout === undefined || pending.has(point)) return false
         const output = parent.tx.outputs[vout]
         const address = output && addressOfScript(output.script, networks[network])
@@ -127,10 +128,7 @@ export async function reviewChainedPsbts<
         throw new Error('This chained output was already spent by this wallet.')
       }
       const cached = batchOutputs.get(point)
-      if (
-        walletCoins.has(point) ||
-        (cached?.previous && (!required || cached.previous.traceComplete))
-      )
+      if (walletCoinAt(point) || (cached?.previous && (!required || cached.previous.traceComplete)))
         continue
 
       if (parent.position >= start) {
@@ -229,7 +227,7 @@ export async function reviewChainedPsbts<
     if (position + 1 < requests.length) {
       const tx = psbtParent(
         transaction,
-        (point) => walletCoins.get(point) ?? batchOutputs.get(point)?.coin,
+        (point) => walletCoinAt(point) ?? batchOutputs.get(point)?.coin,
         networks[network],
       )
       parents.set(tx.txid, { position, tx })
