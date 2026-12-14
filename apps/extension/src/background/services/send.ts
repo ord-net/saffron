@@ -458,8 +458,7 @@ function changeOutputOf(
 
 async function storePendingPlan(sync: SyncResult, toReview: PlanToReview): Promise<SendPreview> {
   const { pending, preview } = await pendingPlanOf(sync, toReview)
-  // `plan.psbtBase64` already carries the stripped `nonWitnessUtxo` for every non-Taproot input, so
-  // keeping raw `previousTransactionHex` on each input would double session storage writes.
+  // A Ledger or legacy input already carries its stripped funding transaction in the PSBT.
   const compact: PendingPlan = pending.plan.inputs.some((input) => input.previousTransactionHex)
     ? {
         ...pending,

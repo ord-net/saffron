@@ -1,4 +1,4 @@
-import { hex } from '@scure/base'
+import { base64, hex } from '@scure/base'
 import { p2wpkh, Transaction } from '@scure/btc-signer'
 import { RawOldTx, RawTx } from '@scure/btc-signer/script.js'
 import { getPrevOut } from '@scure/btc-signer/transaction.js'
@@ -287,10 +287,35 @@ export function checkPreviousTransactions(
   return verified
 }
 
+// A software wallet can keep the parents beside its PSBT. Check the outputs before showing
+// Review and keep them in the same first-use order the signer checks again.
+export function checkedFundingBase64(
+  inputs: readonly WalletUtxo[],
+  previousTransactions: ReadonlyMap<string, string>,
+): string[] {
+  const funding: string[] = []
+  for (const [txid, group] of inputsByPreviousTransaction(inputs)) {
+    const raw = previousTransactions.get(txid)
+    checkPreviousTransaction(group, raw)
+    if (raw) funding.push(base64.encode(hex.decode(raw)))
+  }
+  return funding
+}
+
 export function assertPreviousTransactions(
   transaction: Transaction,
   inputs: readonly WalletUtxo[],
+  fundingBase64?: readonly string[],
 ): void {
+  if (fundingBase64) {
+    let position = 0
+    for (const group of inputsByPreviousTransaction(inputs).values()) {
+      const parent = fundingBase64[position++]
+      checkPreviousTransaction(group, parent && hex.encode(base64.decode(parent)))
+    }
+    return
+  }
+
   for (const [inputIndex, utxo] of inputs.entries()) {
     if (!needsPreviousTransaction(utxo) || transaction.getInput(inputIndex).nonWitnessUtxo) continue
 

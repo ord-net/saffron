@@ -141,7 +141,7 @@ async function planReplacement(
   const stuckPaid = paidBy(replacedSend)
 
   return {
-    plan: await withPreviousTransactions(plan, sync.network),
+    plan: await withPreviousTransactions(plan, sync.network, record.kind),
     changeIndex: changeIndexOf(plan, change),
     choice,
     preimages: request.preimages,
@@ -205,7 +205,7 @@ export async function planChild(sync: SyncResult, request: BumpRequest): Promise
   })
 
   return {
-    plan: await withPreviousTransactions(plan, sync.network),
+    plan: await withPreviousTransactions(plan, sync.network, record.kind),
     changeIndex: changeIndexOf(plan, targets.change),
     keepsChange: false,
     returnIndex: targets.coin.index,
@@ -250,7 +250,7 @@ export async function planConsolidation(
   })
 
   return {
-    plan: await withPreviousTransactions(plan, sync.network),
+    plan: await withPreviousTransactions(plan, sync.network, record.kind),
     changeIndex: changeIndexOf(plan, change),
     choice,
     preimages: request.preimages,

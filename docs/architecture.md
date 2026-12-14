@@ -1236,8 +1236,12 @@ It runs on sites' PSBTs too, for every signature that commits to the whole trans
   An inscription missing from the latest snapshot can't be sent.
   The inscription's coin is protected by design, yet a send refuses it when its path's lock hasn't opened, or while it's unconfirmed or not indexed (`inscriptionSendProblem` in core, with its wording).
   A coin the user locked is sent all the same, since asking to send its inscription confirms the coin, as picking a locked coin by hand does; the check before Saffron cosigns a portal proposal (section 9) and a site's `sendInscription` (a site asking confirms nothing) use the same rule without that confirmation, so there a lock refuses it.
-- Every non-Taproot input carries its full previous transaction, fetched after coin selection (before it for P2PKH coins, which can't go into a PSBT without one), written without its witnesses: the txid doesn't cover them, and they can be far larger, such as an inscription's reveal, which a Ledger would read on every pass.
-  A segwit v0 signature commits only to its own input's amount, so without it a server that lies about amounts could get a hidden fee signed.
+- Saffron checks each non-Taproot input against the transaction that funded it.
+  A SegWit v0 signature commits only to its own input's amount, so a server that lies about the other amounts could otherwise get a hidden fee signed.
+  A seed or private-key wallet spending SegWit v0 coins keeps one copy of each funding transaction beside the PSBT, in the order its inputs first use them (`TransactionPlan.fundingBase64`).
+  Before Review and again at signing, it checks each transaction's ID and the amount and script at every output it spends, even after the service worker restarts.
+  A Ledger needs the funding transaction in each non-Taproot PSBT input, and a P2PKH input needs it to build the PSBT at all, so P2PKH fetches it before coin selection and the others after.
+  Saffron strips the funding transaction's witnesses because the txid doesn't cover them and they can be far larger, as in an inscription's reveal.
   A funding transaction in a block reads the same whenever it is asked for, and each read must hash to its txid, so a send's plan keeps the ones it read, up to 2,000,000 characters of hex in the service worker's memory until a lock or a change of servers, and shares a read under way (`fetchPreviousTransactions` in `background/services/previous-transactions.ts`).
   An unconfirmed coin's is read each time, as the mempool may have dropped it since.
   Send and Send inscription ask for the send as the form stands each time a form far enough to review changes (`send.readAhead`, `useReadAhead` in `ui/hooks/read-ahead.ts`): the service worker builds the plan Review would (`readAheadSend`) and keeps nothing of it but those reads, so Review most often waits for no server.
@@ -1961,6 +1965,8 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The portal shows nothing of the wallet until the relay's replay ends, then folds once, and again on each new event; each proposal's transaction is read once.
 - **Status.** Read from Esplora each time, so the events store nothing about the chain.
   Each proposal is first viewed on its own, 6 at a time.
+  `viewProposals` indexes the wallet's coins by outpoint once for the whole set of proposals.
+  It checks conflicts against that read alone and includes coins spent by mempool proposals when checking replacements.
   Checks that need no reads come first, so a hostile proposal costs each member at most two reads before it shows as invalid:
   - invalid when its path isn't one the engine can finalize (`signablePaths`), or an output has no address;
   - confirmed or in the mempool when Esplora has the transaction and every input was at one of the wallet's addresses, and invalid when Esplora has it but it spends other coins.
@@ -2350,6 +2356,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   A co-signer input can use the reviewed parent or a full funding transaction supplied by the child.
   Either proof links the payments shown in the approval.
   Each PSBT is decoded once: `sitePsbtOf` passes the decoded transaction through `reviewChainedPsbts`, `parseSitePsbt`, `readSitePsbt` and `reviewSitePsbt`.
+  The batch shares one lookup of the wallet's available coins by outpoint and looks up outputs of earlier PSBTs as their reviews make them available.
   The review marks PSBTs whose signatures commit to the same input, including inputs with a previous signature.
   A site sizes its PSBTs, up to 20 of 1,000,000 characters each, so Saffron decodes them only once the site holds its one slot (`check` in `signPsbtsForSite`): a site that isn't connected, is paused or has a request waiting is turned away with none read, and can't keep the service worker decoding.
   The site sizes `toSignInputs` and each entry's `sighashTypes` too, and every entry is read there, so a list of more than 2,500 entries (`maximumToSignInputs` in `psbt-params.ts`) or 16 types (`maximumSighashTypes`) answers `-32602` with none read.
@@ -2548,8 +2555,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     `unspentWalletCoins` (`packages/chain/src/spent-coins.ts`) starts `ord` asset reads as soon as funding transactions resolve without waiting for the tip height read first, and `readListingCoins` reads the session snapshot alongside the chain calls.
     The view and the approval each run that read, `marketAccount` and `readPreviousOutputs` at once.
     Approval reuses verified inscription names from the shown view, and `signReviewedMarket` passes the reviewed `addresses` into `commitDestinations` so a protected primary address at index 20 or above isn't rechecked twice.
-    For a payout search within one recovery gap, `localPayouts` compares standard receive addresses directly and checks output types only when a miniscript wallet has indexes to scan.
-    For a longer search it checks only outputs the wallet’s receive script can match and yields while deriving addresses.
+    Standard receive addresses on one network have the same length, so `localPayouts` derives just one when all payouts have a different length.
+    It compares the full address for every possible match, checks output types before long miniscript searches and yields while deriving addresses.
     Standard `p2wpkh` payouts skip the miniscript WASM engine.
     It gets those coins’ inscriptions from ord. For an unpublished parent supplied as `nonWitnessUtxo`, signing checks the complete parent against its txid and warns that its inscriptions are unknown.
     The review shows the fee and its rate, every output and its owner, where each inscription lands (section 8), and what leaves the wallet.

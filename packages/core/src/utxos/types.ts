@@ -48,7 +48,7 @@ export type WalletUtxo = {
   inscriptions: string[] // the first few that ord reports
   inscriptionCount: number // every inscription ord reports
   indexed: boolean // ord has indexed this output
-  previousTransactionHex?: string // required to sign any non-p2tr input
+  previousTransactionHex?: string // when the PSBT input carries its funding transaction
 }
 
 export function outputTypeOf(spend: Spend): OutputType {
@@ -65,6 +65,19 @@ export function requiredScriptPath(spend: ScriptSpend): ScriptPath {
 
 export function outpointOf(utxo: { txid: string; vout: number }): string {
   return `${utxo.txid}:${utxo.vout}`
+}
+
+export type CoinLookup = (outpoint: string) => WalletUtxo | undefined
+export type WalletCoins = readonly WalletUtxo[] | CoinLookup
+
+// A batch can share one lookup for its wallet read and add coins from earlier transactions.
+export function coinLookup(coins: WalletCoins): CoinLookup {
+  if (typeof coins === 'function') return coins
+
+  const byOutpoint = new Map<string, WalletUtxo>()
+  for (const coin of coins) byOutpoint.set(outpointOf(coin), coin)
+
+  return (outpoint) => byOutpoint.get(outpoint)
 }
 
 export function uniqueByOutpoint<Utxo extends { txid: string; vout: number }>(

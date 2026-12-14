@@ -11,7 +11,13 @@ import {
   type SpendProblem,
   spendProblem,
 } from '../utxos/protection'
-import { outpointOf, type ScriptPath, type WalletUtxo } from '../utxos/types'
+import {
+  coinLookup,
+  outpointOf,
+  type ScriptPath,
+  type WalletCoins,
+  type WalletUtxo,
+} from '../utxos/types'
 import { sumValues } from './amounts'
 import { buildPlan, type PlannedOutput, type TransactionPlan } from './plan'
 import {
@@ -29,7 +35,7 @@ export type OwnReceiveOutput = { output: number; role: 'ordinals' | 'receive'; i
 
 export type TransactionCheck = {
   transactionHex: string // unsigned
-  coins: readonly WalletUtxo[] // the wallet's unspent coins, as the reader read them
+  coins: WalletCoins // the wallet's unspent coins, as the reader read them
   path: ScriptPath
   context: SpendContext
   network: BitcoinNetwork
@@ -139,12 +145,12 @@ function readTransaction(transactionHex: string): Transaction {
 }
 
 function walletInputs(transaction: Transaction, check: TransactionCheck): WalletUtxo[] {
-  const coins = new Map(check.coins.map((coin) => [outpointOf(coin), coin]))
+  const coinAt = coinLookup(check.coins)
   const inputs = range(transaction.inputsLength).map((position) => {
     const input = transaction.getInput(position)
     const coin =
       input.txid && input.index !== undefined
-        ? coins.get(`${hex.encode(input.txid)}:${input.index}`)
+        ? coinAt(`${hex.encode(input.txid)}:${input.index}`)
         : undefined
 
     if (coin?.spend.kind !== 'script')

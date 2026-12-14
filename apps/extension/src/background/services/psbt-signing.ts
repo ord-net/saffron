@@ -12,6 +12,8 @@ import {
 import {
   assertUnlockedSiteInputs,
   type ChainCoin,
+  type CoinLookup,
+  coinLookup,
   committedSiteOutputs,
   type InputSignature,
   isCoinbaseTransaction,
@@ -217,7 +219,7 @@ export async function reviewSitePsbts(
     pendingOutpoints({ walletId: record.id, network }),
   ])
   const accountState = accountStateFor(state, record.id, network)
-  const coins = read.utxos.filter((coin) => !pending.has(outpointOf(coin)))
+  const coins = coinLookup(read.utxos.filter((coin) => !pending.has(outpointOf(coin))))
   const ownAddress = await ownAddressesForAccount(read.addresses, accountState)
   const context = {
     lockedOutpoints: new Set(accountState.lockedOutpoints),
@@ -231,7 +233,7 @@ export async function reviewSitePsbts(
     read.addresses,
     ownAddress,
     pending,
-    new Map(coins.map((coin) => [outpointOf(coin), coin])),
+    coins,
     (request, transaction, batchOutputs) =>
       parseSitePsbt(request, transaction, batchOutputs, { record, context, coins }),
     (group, batchOutputs) =>
@@ -312,15 +314,13 @@ function parseSitePsbt(
     record,
     context,
     coins,
-  }: { record: WalletRecord; context: SitePsbtCheck['context']; coins: WalletUtxo[] },
+  }: { record: WalletRecord; context: SitePsbtCheck['context']; coins: CoinLookup },
 ): ParsedSitePsbt {
   const site = readSitePsbt({
     psbt: request.psbt,
     toSign: request.toSign,
     transaction,
-    coins: batchOutputs.size
-      ? [...coins, ...[...batchOutputs.values()].flatMap(({ coin }) => coin ?? [])]
-      : coins,
+    coins: (point) => batchOutputs.get(point)?.coin ?? coins(point),
   })
   const needsInputCoins = site.signsTaproot || record.kind === 'ledger'
   const fundingParents = new Map(site.suppliedParents)

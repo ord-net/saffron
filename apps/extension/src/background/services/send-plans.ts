@@ -16,7 +16,7 @@ import { refreshPathIndexes } from '@saffron/miniscript'
 import { inscriptionGoneMessage } from '../../shared/missing-inscription'
 import type { BumpPreview, CoinPicks, WalletNetwork } from '../../shared/wallet-types'
 import { loadWalletState } from '../state/state-store'
-import { accountStateFor, nextChangeIndex } from '../state/wallet-state'
+import { accountStateFor, nextChangeIndex, type WalletRecord } from '../state/wallet-state'
 import { assertPickedFlow, buildFromPicks, pickedCoins } from './coin-picks'
 import { preferCleanCoins } from './coin-preference'
 import { analyzeDescriptor } from './miniscript-analysis'
@@ -78,7 +78,8 @@ export async function planBitcoinSend(
 ): Promise<PlanToReview> {
   assertFeeRate(options.feeRate)
 
-  const choice = await choosePath(await syncedWallet(sync), options.pathIndex)
+  const record = await syncedWallet(sync)
+  const choice = await choosePath(record, options.pathIndex)
 
   if (options.preimages) requireSecrets(choice, options.preimages)
 
@@ -99,7 +100,7 @@ export async function planBitcoinSend(
         build([], picked),
       )
     : await automaticPlan(sync, options.feeRate, choice, amount, build)
-  const ready = await preparePlanTransactions(plan, sync.network, warmOnly)
+  const ready = await preparePlanTransactions(plan, sync.network, record.kind, warmOnly)
 
   return {
     plan: ready,
@@ -213,7 +214,7 @@ export async function planRefresh(
   })
 
   return {
-    plan: await withPreviousTransactions(plan, sync.network),
+    plan,
     changeIndex: change.index,
     choice,
     preimages: [],
@@ -242,7 +243,8 @@ export async function planInscriptionSend(
 ): Promise<PlanToReview> {
   assertFeeRate(options.feeRate)
 
-  const choice = await choosePath(await syncedWallet(sync), options.pathIndex)
+  const record = await syncedWallet(sync)
+  const choice = await choosePath(record, options.pathIndex)
 
   if (options.preimages) requireSecrets(choice, options.preimages)
 
@@ -275,7 +277,7 @@ export async function planInscriptionSend(
       network: networks[sync.network],
     }),
   )
-  const ready = await preparePlanTransactions(plan, sync.network, warmOnly)
+  const ready = await preparePlanTransactions(plan, sync.network, record.kind, warmOnly)
 
   return {
     plan: ready,
@@ -328,9 +330,10 @@ export function assertFeeRate(feeRate: number): void {
 async function preparePlanTransactions(
   plan: TransactionPlan,
   network: WalletNetwork,
+  kind: WalletRecord['kind'],
   warmOnly: boolean,
 ): Promise<TransactionPlan> {
-  if (!warmOnly) return withPreviousTransactions(plan, network)
+  if (!warmOnly) return withPreviousTransactions(plan, network, kind)
 
   await warmPreviousTransactions(plan, network)
 

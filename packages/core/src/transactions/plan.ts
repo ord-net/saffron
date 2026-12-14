@@ -24,6 +24,8 @@ export type TransactionPlan = {
   warnings: AssetRisk[]
   placements: Placement[] // a fee bump's: where each coin that may carry assets lands
   psbtBase64: string
+  // Software signing keeps one stripped parent per distinct non-Taproot txid, in input order.
+  fundingBase64?: string[]
 }
 
 export type PlanDraft = {
