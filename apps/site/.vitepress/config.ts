@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path'
 import { defineConfig } from 'vitepress'
 
 const base = '/docs/'
-const repositoryDocs = 'https://github.com/lifofifoX/saffron/blob/main/docs/'
+const repositoryDocs = 'https://github.com/ord-net/saffron/blob/main/docs/'
 
 // The docs saffron.money publishes, in the sidebar's order. Every other file under docs/ stays
 // out of the build.

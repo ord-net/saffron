@@ -10,6 +10,7 @@ import {
   watchForLock,
 } from '../services/session'
 import { readStorage, removeStorage, writeStorage } from '../storage/extension-storage'
+import { restoreDerivedAddresses } from './derived-addresses'
 import { parseWalletSecret, parseWalletState } from './stored-state'
 import {
   type AccountState,
@@ -45,20 +46,10 @@ export async function loadWalletState(
 
   if (cachedState) return cachedState
 
-  const sealed =
-    preloadedSealed !== undefined
-      ? preloadedSealed
-      : await readStorage<SealedBox>('local', localKeys.walletState)
-  const stored = sealed
-    ? parseWalletState(
-        await openJson<unknown>(
-          await sessionSealKey(session),
-          session.vaultId,
-          statePurpose,
-          sealed,
-        ),
-      )
-    : emptyWalletState()
+  const [stored] = await Promise.all([
+    readWalletState(session, preloadedSealed),
+    restoreDerivedAddresses(session, lockedSince),
+  ])
 
   // A lock while this read was under way ended the session it read under, and after a reset the
   // state it read is the erased vault's, so it is neither kept nor handed on.
@@ -68,6 +59,26 @@ export async function loadWalletState(
   cachedState ??= stored
 
   return cachedState
+}
+
+async function readWalletState(
+  session: UnlockedSession,
+  preloadedSealed?: SealedBox | null,
+): Promise<WalletState> {
+  const sealed =
+    preloadedSealed !== undefined
+      ? preloadedSealed
+      : await readStorage<SealedBox>('local', localKeys.walletState)
+  return sealed
+    ? parseWalletState(
+        await openJson<unknown>(
+          await sessionSealKey(session),
+          session.vaultId,
+          statePurpose,
+          sealed,
+        ),
+      )
+    : emptyWalletState()
 }
 
 // Resolves once every state write queued so far has landed or failed.

@@ -94,6 +94,7 @@ describe('signing on a Ledger', () => {
 
     expect(request.lanes).toEqual(['payment'])
     expect(request.keys).toEqual(ledger.keys)
+    expect(psbt.getInput(0).nonWitnessUtxo).toBeDefined()
     expect(psbt.getInput(0).bip32Derivation?.[0]?.[1].fingerprint).toBe(fingerprint)
     expect(psbt.getOutput(changeIndex).bip32Derivation?.[0]?.[1].fingerprint).toBe(fingerprint)
     await expect(confirmSend(preview.planId)).rejects.toThrow(signOnLedgerFirstMessage)

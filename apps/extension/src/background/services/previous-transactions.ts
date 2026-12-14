@@ -8,6 +8,7 @@ import {
 import {
   addPreviousTransactions,
   attachPreviousTransactions,
+  checkedFundingBase64,
   checkPreviousTransaction,
   inputsByPreviousTransaction,
   needsPreviousTransaction,
@@ -19,6 +20,7 @@ import {
   type WalletUtxo,
 } from '@saffron/core'
 import type { WalletNetwork } from '../../shared/wallet-types'
+import type { WalletRecord } from '../state/wallet-state'
 import { boundedTexts } from './bounded-texts'
 import { type ChainClients, chainClients } from './chain-clients'
 import { onEndpointsChanged } from './endpoints'
@@ -128,12 +130,17 @@ export function planReadsPreviousTransaction(utxo: WalletUtxo): boolean {
 export async function withPreviousTransactions(
   plan: TransactionPlan,
   network: WalletNetwork,
+  kind: WalletRecord['kind'],
 ): Promise<TransactionPlan> {
   const missing = missingPlanPreviousTransactions(plan)
 
   if (missing.length === 0) return plan
 
-  return attachPreviousTransactions(plan, await fetchPreviousTransactions(missing, network))
+  const parents = await fetchPreviousTransactions(missing, network)
+
+  if (kind === 'ledger') return attachPreviousTransactions(plan, parents)
+
+  return { ...plan, fundingBase64: checkedFundingBase64(plan.inputs, parents) }
 }
 
 // Populates `keptTransactions` for the inputs coin selection picked without rebuilding the PSBT.
@@ -252,7 +259,7 @@ async function fetchPreviousTransactions(
     {
       transactionHex: (txid) =>
         unconfirmed.has(txid)
-          ? esplora.transactionHex(txid)
+          ? esplora.transactionHex(txid).then(stripTransactionWitnesses)
           : keptTransactionHex(txid, esplora, startedGeneration),
     },
     utxos.map((utxo) => utxo.txid),

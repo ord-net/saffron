@@ -10,8 +10,8 @@ import { outpointOf, type WalletUtxo } from '../utxos/types'
 import { dustLimitFor, sumValues } from './amounts'
 import {
   type CoinSelection,
+  type CoinSelectionOptions,
   InsufficientFundsError,
-  largestFirst,
   selectCoins,
 } from './coin-selection'
 import { MisplacedSatsError, type Placement, placementsOf, wholePlacement } from './placements'
@@ -85,20 +85,10 @@ export function buildSpeedUp(options: ReplacementOptions): TransactionPlan {
     replaced.inputs,
     replaced.outputs.filter((_, position) => position !== replaced.change),
   )
-  const placements = keptPlacements(replaced, options.context)
 
   try {
+    const placements = assetPlacements(replaced, options.context)
     return replacementPlan(options, replaced.inputs, kept, placements)
-  } catch (error) {
-    if (!(error instanceof MisplacedSatsError)) throw error
-  }
-
-  return withPlainCoinAdded(options, kept, placements)
-}
-
-function keptPlacements(replaced: ReplacedSend, context: ProtectionContext): Placement[] {
-  try {
-    return assetPlacements(replaced, context)
   } catch (error) {
     if (error instanceof MisplacedSatsError) throw new Error(speedUpMovesMessage)
 
@@ -132,30 +122,6 @@ function assetPlacements(
     send.outputs,
     new Set(assetCoins(send.inputs, context).map(outpointOf)),
   )
-}
-
-// Shrinking change would move SATS that reached it from a coin that may carry assets, so plain
-// coins join after the others, largest first, until they pay the extra and change keeps those SATS.
-function withPlainCoinAdded(
-  options: ReplacementOptions,
-  kept: PlannedOutput[],
-  placements: Placement[],
-): TransactionPlan {
-  const plain = options.candidates
-    .filter((coin) => isPlainCoin(coin, options.context))
-    .sort(largestFirst)
-
-  for (let count = 1; count <= plain.length; count++) {
-    const inputs = [...options.replaced.inputs, ...plain.slice(0, count)]
-
-    try {
-      return replacementPlan(options, inputs, kept, placements)
-    } catch (error) {
-      if (!(error instanceof MisplacedSatsError)) throw error
-    }
-  }
-
-  throw new Error(speedUpMovesMessage)
 }
 
 // A replacement that pays the wallet back: each coin that may carry assets whole to the ordinals
@@ -230,6 +196,21 @@ export function buildConsolidation(options: ConsolidationOptions): TransactionPl
   })
 }
 
+// The preceding outputs keep their sizes and new inputs join at the end. Change must
+// reach the end of the last stretch of protected SATS that landed there.
+function protectedChange(placements: Placement[], changeIndex: number): bigint {
+  let minimumChange = 0n
+  for (const { sats } of placements) {
+    for (const { outputIndex, offset, length } of sats) {
+      if (outputIndex === changeIndex && offset + length > minimumChange) {
+        minimumChange = offset + length
+      }
+    }
+  }
+
+  return minimumChange
+}
+
 function replacementPlan(
   options: ReplacementOptions,
   inputs: WalletUtxo[],
@@ -237,18 +218,21 @@ function replacementPlan(
   placements: Placement[],
 ): TransactionPlan {
   const { replaced, feeRate } = options
+  const paid = paidBy(replaced)
+  const minimumChange = protectedChange(placements, outputs.length)
   const selection = fundedSelection(options, {
     requiredInputs: inputs,
     outputs,
-    feeFor: (virtualSize) =>
-      replacementFee(paidBy(replaced), feeRate, virtualSize, replaced.parent),
+    feeFor: (virtualSize) => replacementFee(paid, feeRate, virtualSize, replaced.parent),
+    changeProblem(change) {
+      if (outputs.length === 0 && change === 0n) throw new Error(nothingBackMessage)
+      return change < minimumChange ? speedUpMovesMessage : null
+    },
   })
   const planned = [
     ...outputs,
     ...changeOutputs(selection.change, options.changeAddress, options.network),
   ]
-
-  if (planned.length === 0) throw new Error(nothingBackMessage)
 
   return checkedPlan({
     inputs: selection.inputs,
@@ -262,11 +246,7 @@ function replacementPlan(
 
 function fundedSelection(
   options: BumpOptions,
-  target: {
-    requiredInputs: WalletUtxo[]
-    outputs: { address: string; value: bigint }[]
-    feeFor: (virtualSize: number) => bigint
-  },
+  target: Pick<CoinSelectionOptions, 'requiredInputs' | 'outputs' | 'feeFor' | 'changeProblem'>,
 ): CoinSelection {
   try {
     return selectCoins({

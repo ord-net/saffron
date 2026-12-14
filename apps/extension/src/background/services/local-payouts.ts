@@ -70,13 +70,19 @@ export async function localPayouts(
     if (wallet.kind === 'miniscript' && !hasMiniscriptOutput()) continue
     const addresses = await walletAddresses(wallet, bitcoinNetwork)
     const candidates = new Set(paid)
-    if (last - first >= gapLimit) {
+    if (wallet.kind !== 'miniscript') {
+      // Standard receive addresses on one network all have the same encoded length.
+      const length = addresses.payment('receive', last).address.length
+      for (const address of candidates) {
+        if (address.length !== length) candidates.delete(address)
+      }
+    } else if (last - first >= gapLimit) {
       const type = outputTypeOf(addresses.payment('receive', 0).spend)
       for (const address of candidates) {
         if (addressOrNull(address, bitcoinNetwork)?.outputType !== type) candidates.delete(address)
       }
-      if (!candidates.size) continue
     }
+    if (!candidates.size) continue
     const indexes: number[] = []
     const pauseIfNeeded = derivationPause()
     for (let index = last; index >= first; index -= 1) {

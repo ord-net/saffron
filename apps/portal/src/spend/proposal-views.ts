@@ -9,17 +9,19 @@ import {
 } from '@saffron/chain'
 import {
   type CheckedTransaction,
+  type CoinLookup,
   checkPreviousTransactions,
+  coinLookup,
   needsPreviousTransaction,
   networks,
   type OwnAddress,
-  outpointOf,
   ownAddressLookup,
   type PlannedOutput,
   planFromTransaction,
   type TransactionPlan,
   transactionOutputs,
   type UsedIndexes,
+  type WalletCoins,
 } from '@saffron/core'
 import {
   type ChangeOutput,
@@ -88,6 +90,9 @@ export type ViewContext = {
   ord: OrdClient
 }
 
+// Test conflicts against the original read. A replacement can also spend a mempool proposal's coins.
+type ProposalContext = ViewContext & { held: CoinLookup; available: CoinLookup }
+
 // A proposal past the checks that need no chain reads, not in a block.
 type Look = {
   proposal: Proposal
@@ -126,9 +131,11 @@ export async function viewProposals(
   const looks = await mapWithConcurrency(proposals, requestConcurrency, (proposal) =>
     lookAt(proposal, context),
   )
-  const read = await withBroadcastCoins(looks, context)
+  const held = coinLookup(given.read.coins)
+  const available = await withBroadcastCoins(looks, context, held)
+  const indexed = { ...context, held, available }
   const viewed = await mapWithConcurrency(looks, requestConcurrency, async (look) =>
-    isView(look) ? look : viewLook(look, context, read),
+    isView(look) ? look : viewLook(look, indexed),
   )
   const alone = withoutPartialReplacements(viewed, firstAt)
   const views: ProposalView[] = []
@@ -462,15 +469,15 @@ function closedView(
 async function withBroadcastCoins(
   looks: readonly (Look | ProposalView)[],
   { analysis, network, read, esplora, ord }: ViewContext,
-): Promise<WalletRead> {
-  const held = new Set(read.coins.map(outpointOf))
+  held: CoinLookup,
+): Promise<CoinLookup> {
   const outpoints = looks.flatMap((look) =>
     !isView(look) && look.mempoolSize !== null
-      ? look.proposal.outpoints.filter((outpoint) => !held.has(outpoint))
+      ? look.proposal.outpoints.filter((outpoint) => !held(outpoint))
       : [],
   )
 
-  if (outpoints.length === 0) return read
+  if (outpoints.length === 0) return held
 
   const spent = await coinsSpentInMempool({ esplora, ord }, outpoints, {
     addresses: read.coinAddresses,
@@ -479,7 +486,8 @@ async function withBroadcastCoins(
     network: networks[network],
   })
 
-  return { ...read, coins: [...read.coins, ...spent] }
+  const spentAt = coinLookup(spent)
+  return (outpoint) => spentAt(outpoint) ?? held(outpoint)
 }
 
 // A proposal in the mempool holds the change it pays, even when the wallet was read before it
@@ -487,26 +495,21 @@ async function withBroadcastCoins(
 // replacement of it that passes the check. A replacement drafted before that one went out shares
 // its change, so it fails the check and shows as conflicted, or as replaced when that one spends
 // every coin of it.
-async function viewLook(
-  look: Look,
-  context: ViewContext,
-  withMempoolCoins: WalletRead,
-): Promise<ProposalView> {
+async function viewLook(look: Look, context: ProposalContext): Promise<ProposalView> {
   const { proposal, pathIndex, path, outputs, mempoolSize } = look
   const closed = (status: ProposalStatus) => closedView(proposal, outputs, status)
-  const widened = { ...context, read: withMempoolCoins }
 
   if (mempoolSize !== null) {
     return {
       ...closed({ kind: 'mempool' }),
-      broadcast: checkBroadcast(look, mempoolSize, widened),
+      broadcast: checkBroadcast(look, mempoolSize, context),
       heldChange: paidChange(outputs, context.read)[0] ?? null,
     }
   }
 
   const [spender, open] = await Promise.all([
-    missingCoinSpender(proposal, context.read, context.esplora),
-    openProposal(proposal, pathIndex, path, widened),
+    missingCoinSpender(proposal, context.held, context.esplora),
+    openProposal(proposal, pathIndex, path, context),
   ])
 
   if (spender && typeof open === 'string') return closed({ kind: 'conflicted', spender })
@@ -537,7 +540,7 @@ async function viewLook(
 function checkBroadcast(
   { proposal, pathIndex, path, outputs }: Look,
   virtualSize: number,
-  context: ViewContext,
+  context: ProposalContext,
 ): BroadcastProposal | null {
   const { read } = context
   const paid = new Set(paidChange(outputs, read))
@@ -617,11 +620,10 @@ function readingEachTransactionOnce(esplora: EsploraClient): EsploraClient {
 // A coin missing from this member's read is either spent already or not the wallet's.
 async function missingCoinSpender(
   proposal: Proposal,
-  read: WalletRead,
+  held: CoinLookup,
   esplora: EsploraClient,
 ): Promise<string | null> {
-  const held = new Set(read.coins.map(outpointOf))
-  const missing = proposal.outpoints.find((outpoint) => !held.has(outpoint))
+  const missing = proposal.outpoints.find((outpoint) => !held(outpoint))
 
   if (!missing) return null
 
@@ -637,10 +639,11 @@ export function checkTransaction(
   path: SpendPath,
   read: WalletRead,
   network: MiniscriptNetwork,
+  coins: WalletCoins = read.coins,
 ): CheckedTransaction {
   return planFromTransaction({
     transactionHex,
-    coins: read.coins,
+    coins,
     path: scriptPathOf(path),
     context: spendContext(read),
     network: networks[network],
@@ -667,10 +670,10 @@ export function ownAddressOf(read: WalletRead): (address: string) => OwnAddress 
 function checkProposal(
   proposal: Proposal,
   path: SpendPath,
-  { network, read }: ViewContext,
+  { network, read, available }: ProposalContext,
 ): CheckedTransaction | string {
   try {
-    return checkTransaction(proposal.transaction, path, read, network)
+    return checkTransaction(proposal.transaction, path, read, network, available)
   } catch (error) {
     return textOf(error)
   }
@@ -681,7 +684,7 @@ async function openProposal(
   proposal: Proposal,
   pathIndex: number,
   path: SpendPath,
-  context: ViewContext,
+  context: ProposalContext,
 ): Promise<OpenProposal | string> {
   const { analysis, network, esplora } = context
   const checked = checkProposal(proposal, path, context)

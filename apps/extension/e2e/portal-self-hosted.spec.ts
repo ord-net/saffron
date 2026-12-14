@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { keyExpressionAt, mnemonicToSeed, networks } from '@saffron/core'
 import type { SaffronProvider } from '@saffron/provider'
 import { expect, test } from './fixtures'
-import { approveIn, openSettings, readMiniscriptKey } from './flows'
+import { approveIn, openSettings, readMiniscriptKey, rejectIn } from './flows'
 import { portalUrl, selfHostedPortalUrl } from './local-services'
 import { approvalFor, expectWalletPage, startSaffron, walletIdOfPage } from './portal-flows'
 
@@ -127,7 +127,7 @@ test('Saffron trusts a portal of its own once signed in, and sets wallets up and
     const wallets = approval.getByTestId('approval-miniscript-wallets')
     await expect(wallets).toBeVisible()
     await expect(wallets).toHaveText('None')
-    await approval.getByRole('button', { name: 'Reject', exact: true }).click()
+    await rejectIn(approval)
     await own.close()
   })
 

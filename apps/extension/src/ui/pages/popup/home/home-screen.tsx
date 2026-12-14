@@ -1,11 +1,11 @@
 import { Tabs } from '@saffron/ui'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { SyncErrorCard } from '../../../components/sync-error-card'
 import { SyncingPlaceholder } from '../../../components/syncing-placeholder'
 import { WalletHeader } from '../../../components/wallet-header'
 import { useCollections } from '../../../hooks/collections'
 import { usePeriodicSync } from '../../../hooks/periodic-sync'
-import { useScreenPlace } from '../../../hooks/screen-place'
+import { ScreenPlaceContext, useScreenPlace } from '../../../hooks/screen-place'
 import { snapshot, syncError } from '../../../stores/app'
 import { prefetchFees } from '../../../stores/fee-estimates'
 import {
@@ -79,7 +79,12 @@ export function HomeScreen() {
                 }))}
                 panelClass="pt-2.5"
               >
-                <TabContents tab={shownTab} />
+                {offeredTabs.includes('inscriptions') && (
+                  <KeptInscriptions selected={shownTab === 'inscriptions'} />
+                )}
+                {!snapshot.value && <SyncingPlaceholder />}
+                {snapshot.value && shownTab === 'activity' && <ActivityTab />}
+                {snapshot.value && shownTab === 'coins' && <CoinsTab />}
               </Tabs>
             </div>
           </>
@@ -99,11 +104,20 @@ function WaitingDot() {
   )
 }
 
-// Before the first sync there is nothing to list, which isn't the same as an empty wallet.
-function TabContents({ tab }: { tab: HomeTab }) {
-  if (!snapshot.value) return <SyncingPlaceholder />
-  if (tab === 'inscriptions') return <InscriptionsTab />
-  if (tab === 'activity') return <ActivityTab />
+// Keep drawn tiles in place after the first visit. A hidden tab follows the same frame
+// rules as Home behind another screen, including dropping every frame behind a send.
+function KeptInscriptions({ selected }: { selected: boolean }) {
+  const place = useScreenPlace()
+  const opened = useRef(false)
 
-  return <CoinsTab />
+  if (selected) opened.current = true
+  if (!opened.current) return null
+
+  return (
+    <div hidden={!selected}>
+      <ScreenPlaceContext.Provider value={!selected && place === 'front' ? 'behind' : place}>
+        <InscriptionsTab />
+      </ScreenPlaceContext.Provider>
+    </div>
+  )
 }

@@ -235,6 +235,7 @@ export {
   type TransactionPlan,
 } from './transactions/plan'
 export {
+  checkedFundingBase64,
   checkPreviousTransaction,
   checkPreviousTransactions,
   inputsByPreviousTransaction,
@@ -393,6 +394,8 @@ export {
 } from './utxos/timelocks'
 export {
   type AddressRole,
+  type CoinLookup,
+  coinLookup,
   type KeySpend,
   outpointOf,
   outputTypeOf,
@@ -401,6 +404,7 @@ export {
   type ScriptType,
   type Spend,
   uniqueByOutpoint,
+  type WalletCoins,
   type WalletUtxo,
 } from './utxos/types'
 export {

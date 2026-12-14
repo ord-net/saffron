@@ -29,6 +29,8 @@ import {
   writeSession,
   writeStorage,
 } from '../storage/extension-storage'
+import { forgetDerivedAddresses, keepDerivedAddresses } from './derived-addresses'
+import { accountStateKey } from './wallet-state'
 
 // Every wallet's snapshot on the build's network, while together they stay under this much JSON,
 // which is what Chrome's 10 MB cap on session storage leaves: it counts a snapshot there at about
@@ -72,6 +74,7 @@ export function storeSnapshot(
   snapshot: WalletSnapshot,
   walletIds: string[],
 ): Promise<WalletSnapshot> {
+  const lockedSince = watchForLock()
   return inTurn(async () => {
     const session = await requireSession()
     const slot = { walletId: snapshot.walletId, network: snapshot.network }
@@ -96,7 +99,10 @@ export function storeSnapshot(
       }
     }
 
-    await keep(stored, serialized, slot, session)
+    await allFinished([
+      keep(stored, serialized, slot, session),
+      keepDerivedAddresses(accountStateKey(slot.walletId, slot.network), session, lockedSince),
+    ])
 
     return stored
   })
@@ -161,7 +167,7 @@ export function forgetSnapshots(walletIds: string[]): Promise<void> {
     buildNetworks.map((network) => ({ walletId, network })),
   )
 
-  return inTurn(() => forgetSlots(slots))
+  return inTurn(() => allFinished([forgetSlots(slots), forgetDerivedAddresses()]))
 }
 
 async function keep(

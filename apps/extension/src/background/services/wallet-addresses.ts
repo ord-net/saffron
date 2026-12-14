@@ -18,8 +18,10 @@ import {
   type WalletLayout,
 } from '@saffron/core'
 import { hex } from '@scure/base'
+import { derivedAddressesFor } from '../state/derived-addresses'
 import {
   type AccountKeys,
+  accountStateKey,
   otherNetworkMessage,
   type PrivateKeyWalletRecord,
   type WalletRecord,
@@ -42,7 +44,7 @@ export type WalletAddresses = {
   payment: (chain: AddressChain, index: number) => WalletAddress
 }
 
-const derivedAddresses = new Map<string, WalletAddress>()
+const singleAddresses = new Map<string, WalletAddress>()
 
 export async function walletAddresses(
   record: WalletRecord,
@@ -87,7 +89,9 @@ export function chainAddresses(
   return null
 }
 
-export type AddressTargets = { addresses: ReadonlySet<string>; network: BitcoinNetwork }
+export type AddressTargets =
+  | { addresses: ReadonlySet<string>; network: BitcoinNetwork }
+  | { outputTypes: ReadonlySet<OutputType> }
 
 // The addresses a wallet knows as its own. A single-address wallet's one address holds its
 // inscriptions too, so it reads as the ordinals address.
@@ -102,8 +106,13 @@ export async function ownAddressesAtIndexes(
     return (address) => (address === addresses.ordinals(0).address ? single : null)
   }
 
-  const pending = targets && new Set(targets.addresses)
-  const types = targets && outputTypesOf(targets.addresses, targets.network)
+  const exact = targets && 'addresses' in targets ? targets : undefined
+  const pending = exact && new Set(exact.addresses)
+  const types =
+    targets &&
+    ('outputTypes' in targets
+      ? targets.outputTypes
+      : outputTypesOf(targets.addresses, targets.network))
   const entries = ownAddressEntries(
     {
       ordinalsChain: addresses.ordinalsChain,
@@ -174,16 +183,17 @@ function standardAddresses(
   network: BitcoinNetwork,
 ): WalletAddresses {
   const account: StandardAccount = { network, ...keys }
+  const addresses = derivedAddressesFor(accountStateKey(walletId, network.name))
 
   return {
     layout: 'lanes',
     ordinalsChain: true,
     ordinals: (index) =>
-      memoized(`${walletId}:${network.name}:ordinals:${index}`, () =>
+      memoized(addresses, `ordinals:${index}`, () =>
         toWalletAddress(ordinalsAddress(account, index), 'ordinals'),
       ),
     payment: (chain, index) =>
-      memoized(`${walletId}:${network.name}:${chain}:${index}`, () =>
+      memoized(addresses, `${chain}:${index}`, () =>
         toWalletAddress(paymentAddress(account, chain, index), chain),
       ),
   }
@@ -193,7 +203,7 @@ export function singleAddress(
   { publicKey, scriptType }: PrivateKeyWalletRecord,
   network: BitcoinNetwork,
 ): WalletAddress {
-  return memoized(`single:${network.name}:${scriptType}:${publicKey}`, () => {
+  return memoized(singleAddresses, `${network.name}:${scriptType}:${publicKey}`, () => {
     const output = scriptOutput(hex.decode(publicKey), scriptType, network)
 
     return {
@@ -219,14 +229,18 @@ function toWalletAddress(derived: DerivedAddress, role: AddressRole): WalletAddr
   }
 }
 
-function memoized(key: string, derive: () => WalletAddress): WalletAddress {
-  const existing = derivedAddresses.get(key)
+function memoized(
+  addresses: Map<string, WalletAddress>,
+  key: string,
+  derive: () => WalletAddress,
+): WalletAddress {
+  const existing = addresses.get(key)
 
   if (existing) return existing
 
   const derived = derive()
 
-  derivedAddresses.set(key, derived)
+  addresses.set(key, derived)
 
   return derived
 }

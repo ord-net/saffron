@@ -167,11 +167,13 @@ describe('receive addresses', () => {
         .mockImplementation((account, path, index) => {
           if (path === 'receive' && index >= gapLimit && index < recovered) {
             checked++
-            if (index === recovered - 1)
+            // The worker can still have some of the gap in session storage. Measure from
+            // the first address it actually derives until the last one it derives.
+            if (checked === 1)
               setTimeout(() => {
                 timerRan = true
               }, 0)
-            if (index === gapLimit) yieldedBeforeEnd = timerRan
+            yieldedBeforeEnd = timerRan
           }
           return derive(account, path, index)
         })

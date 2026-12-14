@@ -169,6 +169,8 @@ service worker ──tabs.sendMessage (tab, document)──▶ bridge.content �
   Chrome keeps it apart from the settings, and a reset leaves the settings saying the popup, so a reset of a Saffron whose toolbar opens the side panel sets it back to the popup first, before it erases anything: one Chrome refuses that erases nothing (`resetVault`).
   A reset while the toolbar opens the popup asks Chrome nothing, so it works in a browser that has no side panel.
 - **Home's tabs.** Activity, Coins, and Inscriptions only while the wallet holds an inscription (`offeredHomeTabs`), so a wallet without any shows no inscription UI and no empty tab, before its first sync too.
+  Once opened, **Inscriptions** stays on the page, hidden, while **Activity** or **Coins** is selected, so returning shows the tiles it already drew (`KeptInscriptions` in `ui/pages/popup/home/home-screen.tsx`).
+  The hidden tab follows the same frame rules as Home behind another screen (section 12, **Rendering inscriptions**) and goes when Home does or the wallet loses its last inscription.
   **Activity** has an amber dot after its name while a transaction of the wallet's is pending (`homeTabWaits`), so that shows from the other tabs too; a screen reader hears "Activity has a pending transaction".
   Home opens on Activity the first time, then on the tab it showed last, kept in the extension pages' `localStorage` like the appearance; when the wallet's snapshot doesn't offer that tab, say Inscriptions after the last inscription left or while a move of the only one waits to confirm, Home shows Activity (`shownHomeTab`) and keeps it as the tab it showed, so an inscription arriving later doesn't pull Home back; a wallet with no snapshot yet changes nothing.
   A snapshot that comes while Home is kept behind another screen (**Screens** below) changes nothing either: Home falls back only once it is in front, by the snapshot it has then, so a sync that found no inscriptions, followed by one that found them, leaves the tab as it was.
@@ -574,6 +576,7 @@ A miniscript wallet whose backup isn't saved yet shows **Back up** in its row, w
     Routine sync derives addresses in a skipped range only when a transaction contains an unfamiliar address of the kind used on that path.
     Both routine sync and manual scans yield between groups of derivations during a long search so the service worker can answer other requests.
     When Chrome restarts the worker, it reuses completed checks from the cached transaction histories for the same address ranges.
+    It can also reuse public addresses it already derived (section 13), with every window still checked against Esplora.
     The chains are the payment lane's receive and change chains and, for a seed or a Ledger, the ordinals lane's (`discoverUsedIndexes`).
     The receive chain is also checked 20 addresses past the last one the wallet issued or reserved (`handedOutReceive`, kept in its state), where a marketplace payout may wait past the gap, and the wallet knows those addresses as its own (`ownAddressLookup`).
     The first ordinals address is read whether or not it is used.
@@ -1196,6 +1199,8 @@ It runs on sites' PSBTs too, for every signature that commits to the whole trans
   So confirming doesn't ask that its change index is still the next one (`PendingPlan.keepsChange`), and a Ledger is shown the output as change at that index.
   A send that paid no change, or whose change address no sync has found yet, gets the next free one, as any send does.
   When shrinking change would move SATS that reached it from a coin that may carry assets, plain coins join after the others, largest first, until they pay the extra and change keeps those SATS.
+  `protectedChange` finds the end of the last stretch of those SATS in change, including its offset.
+  `selectCoins` walks the sorted pool once, counting change below dust as zero, and the finished plan still checks every placement.
   That change grows by the added coins, so a known inscription there sits on more bitcoin.
   This is a known low, reachable only from a send that put it in change already.
   When such a coin paid part of the fee, as a locked coin picked by hand can, or plain coins run out before change keeps its SATS, a faster fee would move them, so Speed up is refused and points to Cancel.
@@ -1236,8 +1241,12 @@ It runs on sites' PSBTs too, for every signature that commits to the whole trans
   An inscription missing from the latest snapshot can't be sent.
   The inscription's coin is protected by design, yet a send refuses it when its path's lock hasn't opened, or while it's unconfirmed or not indexed (`inscriptionSendProblem` in core, with its wording).
   A coin the user locked is sent all the same, since asking to send its inscription confirms the coin, as picking a locked coin by hand does; the check before Saffron cosigns a portal proposal (section 9) and a site's `sendInscription` (a site asking confirms nothing) use the same rule without that confirmation, so there a lock refuses it.
-- Every non-Taproot input carries its full previous transaction, fetched after coin selection (before it for P2PKH coins, which can't go into a PSBT without one), written without its witnesses: the txid doesn't cover them, and they can be far larger, such as an inscription's reveal, which a Ledger would read on every pass.
-  A segwit v0 signature commits only to its own input's amount, so without it a server that lies about amounts could get a hidden fee signed.
+- Saffron checks each non-Taproot input against the transaction that funded it.
+  A SegWit v0 signature commits only to its own input's amount, so a server that lies about the other amounts could otherwise get a hidden fee signed.
+  A seed or private-key wallet spending SegWit v0 coins keeps one copy of each funding transaction beside the PSBT, in the order its inputs first use them (`TransactionPlan.fundingBase64`).
+  Before Review and again at signing, it checks each transaction's ID and the amount and script at every output it spends, even after the service worker restarts.
+  A Ledger needs the funding transaction in each non-Taproot PSBT input, and a P2PKH input needs it to build the PSBT at all, so P2PKH fetches it before coin selection and the others after.
+  Saffron strips the funding transaction's witnesses because the txid doesn't cover them and they can be far larger, as in an inscription's reveal.
   A funding transaction in a block reads the same whenever it is asked for, and each read must hash to its txid, so a send's plan keeps the ones it read, up to 2,000,000 characters of hex in the service worker's memory until a lock or a change of servers, and shares a read under way (`fetchPreviousTransactions` in `background/services/previous-transactions.ts`).
   An unconfirmed coin's is read each time, as the mempool may have dropped it since.
   Send and Send inscription ask for the send as the form stands each time a form far enough to review changes (`send.readAhead`, `useReadAhead` in `ui/hooks/read-ahead.ts`): the service worker builds the plan Review would (`readAheadSend`) and keeps nothing of it but those reads, so Review most often waits for no server.
@@ -1961,6 +1970,8 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The portal shows nothing of the wallet until the relay's replay ends, then folds once, and again on each new event; each proposal's transaction is read once.
 - **Status.** Read from Esplora each time, so the events store nothing about the chain.
   Each proposal is first viewed on its own, 6 at a time.
+  `viewProposals` indexes the wallet's coins by outpoint once for the whole set of proposals.
+  It checks conflicts against that read alone and includes coins spent by mempool proposals when checking replacements.
   Checks that need no reads come first, so a hostile proposal costs each member at most two reads before it shows as invalid:
   - invalid when its path isn't one the engine can finalize (`signablePaths`), or an output has no address;
   - confirmed or in the mempool when Esplora has the transaction and every input was at one of the wallet's addresses, and invalid when Esplora has it but it spends other coins.
@@ -2350,6 +2361,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   A co-signer input can use the reviewed parent or a full funding transaction supplied by the child.
   Either proof links the payments shown in the approval.
   Each PSBT is decoded once: `sitePsbtOf` passes the decoded transaction through `reviewChainedPsbts`, `parseSitePsbt`, `readSitePsbt` and `reviewSitePsbt`.
+  The batch shares one lookup of the wallet's available coins by outpoint and looks up outputs of earlier PSBTs as their reviews make them available.
   The review marks PSBTs whose signatures commit to the same input, including inputs with a previous signature.
   A site sizes its PSBTs, up to 20 of 1,000,000 characters each, so Saffron decodes them only once the site holds its one slot (`check` in `signPsbtsForSite`): a site that isn't connected, is paused or has a request waiting is turned away with none read, and can't keep the service worker decoding.
   The site sizes each PSBT's inputs, `toSignInputs` and each entry's `sighashTypes` too, and every entry is read there, so more than 2,500 transaction inputs (`maximumPsbtInputs` in `psbt-params.ts`), more than 2,500 `toSignInputs` entries (`maximumToSignInputs`), cumulatively across all PSBTs in `signPsbts` (`sitePsbtsOf`), or more than 16 types (`maximumSighashTypes`) answers `-32602` as soon as the limit is crossed.
@@ -2548,8 +2560,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     `unspentWalletCoins` (`packages/chain/src/spent-coins.ts`) starts `ord` asset reads as soon as funding transactions resolve without waiting for the tip height read first, and `readListingCoins` reads the session snapshot alongside the chain calls.
     The view and the approval each run that read, `marketAccount` and `readPreviousOutputs` at once.
     Approval reuses verified inscription names from the shown view, and `signReviewedMarket` passes the reviewed `addresses` into `commitDestinations` so a protected primary address at index 20 or above isn't rechecked twice.
-    For a payout search within one recovery gap, `localPayouts` compares standard receive addresses directly and checks output types only when a miniscript wallet has indexes to scan.
-    For a longer search it checks only outputs the wallet’s receive script can match and yields while deriving addresses.
+    Standard receive addresses on one network have the same length, so `localPayouts` derives just one when all payouts have a different length.
+    It compares the full address for every possible match, checks output types before long miniscript searches and yields while deriving addresses.
     Standard `p2wpkh` payouts skip the miniscript WASM engine.
     It gets those coins’ inscriptions from ord. For an unpublished parent supplied as `nonWitnessUtxo`, signing checks the complete parent against its txid and warns that its inscriptions are unknown.
     The review shows the fee and its rate, every output and its owner, where each inscription lands (section 8), and what leaves the wallet.
@@ -2567,6 +2579,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     Every coin a read holds sits at an address the lookup knows (each lane up to a gap past its last used index, a seed's or a Ledger's ordinals lane among them, and the one ordinals address of any other wallet), and used indexes only grow, so a coin Saffron listed is known by its address after it leaves the read.
     A coin that pays an address of another of Saffron's wallets that signs a site's PSBTs on this network (a seed, private-key or Ledger wallet; a miniscript wallet signs only the sends Saffron builds, so it lists nothing) gets a warning among the wallet's own instead, one for each such wallet, naming it and the input, or how many inputs when a site adds several, since a listing that wallet signed holds the same way (`otherWalletName` in `SitePsbtCheck`, from `otherWalletsOf` in `services/psbt-signing.ts`).
     The same lookup uses each wallet’s current account state, including addresses reserved since its last sync, without asking a server or deriving keys from a secret.
+    For unsigned inputs and marketplace sellers, `otherWalletsOf` skips address types that cannot match the funding outputs or known wallet coins.
+    It checks each matching lane to its usual limit even on a match, so finding a particular coin does not shorten the scan a site can time.
     It warns rather than refuses because a site hears the reason for every refusal but a failed read's (`siteProblemOf`), so a refusal would let a site connected to one wallet test whether a coin is another's in the same Saffron; the warning stays in the window, and approving or rejecting answers the site as for any other PSBT.
     Known low: a listing another app made with the seed of this wallet or another of Saffron's, for a coin at an address Saffron never reads, isn't caught; the review counts its price as leaving unless that listing pays an address of this wallet.
     The signing window warns when a wallet inscription carrier splits, goes to fees, or lands in an output without an address. Sign-and-broadcast refuses those risks with `AssetAtRiskError` (`-1002`).
@@ -2726,6 +2740,13 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
 
 How the snapshot works:
 
+- A seed or Ledger wallet's sync keeps the first 128 addresses the worker derived for that wallet and network, up to about 60 KB sealed (`maximumKeptAddresses` in `background/state/derived-addresses.ts`).
+  This covers the three 20-address windows of a routine scan and leaves room for used addresses.
+  The worker keeps one such copy in `chrome.storage.session` under `sessionKeys.derivedAddresses`, separate from the snapshot, and writes it only when the account or the number of addresses kept changes.
+  Since **Receive** and change use the same addresses, the vault's data key seals the wallet ID and network together with the addresses, public keys, scripts and paths.
+  When Chrome starts the worker again, `restoreDerivedAddresses` opens and authenticates them alongside the wallet state, in time for the first screen's primary protected address and the first sync.
+  The worker derives any missing addresses as usual.
+  A lock, wallet removal or change of chain servers drops the session copy.
 - After each successful sync, the service worker writes a ready-to-render snapshot (balances, coins, inscriptions, recent activity, and what the collections API last answered, section 7) to `chrome.storage.session`.
   The service worker answers `app.state`, unlocks and wallet switches without the snapshot (`RemoteAppState`), so cached first paints and metadata refreshes never send the snapshot through runtime messaging (a subsequent `wallet.sync` still returns the synced snapshot).
   Once unlocked, a wallet page reads the active wallet's snapshot directly from `chrome.storage.session` (the approval window skips it and reads only metadata), then watches session storage for updates and removals (`storage.session.onChanged`, so the sealed snapshots written to local storage never reach it).

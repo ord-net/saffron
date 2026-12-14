@@ -13,7 +13,13 @@ import {
   type SpendContext,
   spendProblem,
 } from '../utxos/protection'
-import { outpointOf, type ScriptType, type WalletUtxo } from '../utxos/types'
+import {
+  coinLookup,
+  outpointOf,
+  type ScriptType,
+  type WalletCoins,
+  type WalletUtxo,
+} from '../utxos/types'
 import { type CoinAssets, maximumInscriptionsPerCoin } from '../utxos/wallet-coin'
 import { transactionTimelockWarnings } from './market-warnings'
 import { createInputUpdateCache, type InputUpdateCache, inputUpdate } from './psbt'
@@ -179,10 +185,10 @@ export function readSitePsbt({
 }: {
   psbt: Uint8Array
   toSign: readonly ToSignInput[] | null
-  coins: readonly WalletUtxo[]
+  coins: WalletCoins
   transaction?: Transaction // the PSBT, when the caller has read it already
 }): SitePsbt {
-  const byOutpoint = new Map(coins.map((coin) => [outpointOf(coin), coin]))
+  const coinAt = coinLookup(coins)
   const suppliedParents = new Map<string, ParentOutputs>()
   decodedTransactions.set(suppliedParents, transaction)
   const inputs = range(transaction.inputsLength).map((index) => {
@@ -200,7 +206,7 @@ export function readSitePsbt({
     return {
       index,
       outpoint,
-      coin: byOutpoint.get(outpoint) ?? null,
+      coin: coinAt(outpoint) ?? null,
       hasPreviousOutput,
       finalized: hasFinalScript(input),
     }

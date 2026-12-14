@@ -24,6 +24,7 @@ import {
   paymentIndexOnChain,
   type RawSignature,
   roleAt,
+  updatePsbt,
   type WalletAnalysis,
 } from '@saffron/miniscript'
 import { base64, hex } from '@scure/base'
@@ -222,7 +223,9 @@ export function signedPsbt(view: ProposalView, account: number): Transaction {
 
   if (!request) throw new Error('Not open')
 
-  const psbt = Transaction.fromPSBT(base64.decode(request.psbt))
+  // Once a signature is posted the request holds the base PSBT. Restore the script fields
+  // for this signer without including the other members' signatures in its event.
+  const psbt = Transaction.fromPSBT(base64.decode(updatePsbt(request)))
 
   for (const input of request.inputs) {
     const chain = input.chain === 'receive' ? 0 : 1

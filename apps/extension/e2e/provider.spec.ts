@@ -19,7 +19,14 @@ import { Address, OutScript, p2wpkh, Transaction } from '@scure/btc-signer'
 import { scrollToEndMessage } from '../src/ui/hooks/review-end'
 import { callDapp, dappEvents, openDapp, outcomeOf, startCall } from './dapp-flows'
 import { expect, test } from './fixtures'
-import { approveIn, openSettings, pickAddressOption, scrollRequest, showInscription } from './flows'
+import {
+  approveIn,
+  openSettings,
+  pickAddressOption,
+  rejectIn,
+  scrollRequest,
+  showInscription,
+} from './flows'
 import { marketEsploraUrl, marketOrdUrl, testDappUrl } from './local-services'
 import { approvalFor, moveWindow, startSaffron } from './portal-flows'
 import {
@@ -439,10 +446,7 @@ test('a connected site follows the primary protected address', async ({ context,
   await expect(rows.nth(0)).toContainText('Primary')
   await approveIn(stale, 'Sign')
   await expect(stale.getByRole('alert')).toContainText('protected address changed')
-  await Promise.all([
-    stale.waitForEvent('close'),
-    stale.getByRole('button', { name: 'Reject', exact: true }).click(),
-  ])
+  await rejectIn(stale)
   expect(await outcomeOf(dapp, 'signMessage')).toMatchObject({
     error: { code: providerErrorCodes.userRejected },
   })

@@ -143,6 +143,20 @@ export async function approveIn(page: Page, label: string): Promise<void> {
   await button.click()
 }
 
+// An approval window's Reject has the service worker close the window at once, from outside the
+// page, and that can land before Playwright hears the click did: the window closing is the click.
+export async function rejectIn(page: Page): Promise<void> {
+  const closed = page.waitForEvent('close')
+
+  await page
+    .getByRole('button', { name: 'Reject', exact: true })
+    .click()
+    .catch((error: unknown) => {
+      if (!page.isClosed()) throw error
+    })
+  await closed
+}
+
 export async function sendBitcoin(page: Page, recipient: string, amount: string): Promise<string> {
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.getByLabel('Recipient')).toBeFocused()
