@@ -49,7 +49,7 @@ export function buildPlan(draft: PlanDraft): {
 
   const placements = draft.placements ?? []
 
-  // Placements are the stricter rule, so a bump that breaks one hears it first and can add a coin.
+  // Check a bump's exact placements before the general inscription warnings.
   assertPlanPlacements(draft.inputs, draft.outputs, placements)
 
   const warnings = assertSatFlow(draft.inputs, draft.outputs)

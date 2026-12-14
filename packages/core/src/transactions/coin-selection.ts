@@ -30,6 +30,8 @@ export type CoinSelectionOptions = {
   feeRate: number
   // The fee for a transaction of this size, when a rate alone doesn't say it, as for a replacement.
   feeFor?: (virtualSize: number) => bigint
+  // When change must keep particular SATS, add the next coin or refuse if none is left.
+  changeProblem?: (change: bigint) => string | null
   changeAddress: string
   network: BitcoinNetwork
 }
@@ -100,7 +102,6 @@ export function selectCoins(options: CoinSelectionOptions): CoinSelection {
 
     if (total < target.amount + lastFee) continue
 
-    const inputs = [...options.requiredInputs, ...pool.slice(0, candidateCount)]
     const withChangeSize = virtualSizeOf(
       weightFromTotals(
         inputCount,
@@ -110,17 +111,20 @@ export function selectCoins(options: CoinSelectionOptions): CoinSelection {
         target.outputsWeight + target.changeWeight,
       ),
     )
-    const change = total - target.amount - target.feeFor(withChangeSize)
+    const remaining = total - target.amount - target.feeFor(withChangeSize)
+    const change = remaining >= target.changeDust ? remaining : 0n
+    const problem = options.changeProblem?.(change)
 
-    if (change >= target.changeDust) {
-      return { inputs, fee: total - target.amount - change, change, virtualSize: withChangeSize }
+    if (problem) {
+      if (candidateCount === pool.length) throw new Error(problem)
+      continue
     }
 
     return {
-      inputs,
-      fee: total - target.amount,
-      change: 0n,
-      virtualSize: withoutChangeSize,
+      inputs: [...options.requiredInputs, ...pool.slice(0, candidateCount)],
+      fee: total - target.amount - change,
+      change,
+      virtualSize: change > 0n ? withChangeSize : withoutChangeSize,
     }
   }
 
@@ -134,7 +138,7 @@ function fundingPool(requiredInputs: WalletUtxo[], candidates: WalletUtxo[]): Wa
   return uniqueByOutpoint(eligible.sort(largestFirst))
 }
 
-export function largestFirst(first: WalletUtxo, second: WalletUtxo): number {
+function largestFirst(first: WalletUtxo, second: WalletUtxo): number {
   if (first.value !== second.value) return first.value > second.value ? -1 : 1
 
   const firstOutpoint = outpointOf(first)

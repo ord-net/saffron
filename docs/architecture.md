@@ -1196,6 +1196,8 @@ It runs on sites' PSBTs too, for every signature that commits to the whole trans
   So confirming doesn't ask that its change index is still the next one (`PendingPlan.keepsChange`), and a Ledger is shown the output as change at that index.
   A send that paid no change, or whose change address no sync has found yet, gets the next free one, as any send does.
   When shrinking change would move SATS that reached it from a coin that may carry assets, plain coins join after the others, largest first, until they pay the extra and change keeps those SATS.
+  `protectedChange` finds the end of the last stretch of those SATS in change, including its offset.
+  `selectCoins` walks the sorted pool once, counting change below dust as zero, and the finished plan still checks every placement.
   That change grows by the added coins, so a known inscription there sits on more bitcoin.
   This is a known low, reachable only from a send that put it in change already.
   When such a coin paid part of the fee, as a locked coin picked by hand can, or plain coins run out before change keeps its SATS, a faster fee would move them, so Speed up is refused and points to Cancel.
