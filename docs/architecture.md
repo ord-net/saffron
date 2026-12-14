@@ -2500,7 +2500,11 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     Saffron keeps previews for what ordinals are and accepts all three; the warning names the typing and copying risk.
     The CSP is fixed at build time, so with a custom ord server those other types show only their content type.
   - The extension pages' CSP allows scripts only from the extension itself (plus WASM), frames only the extension's own pages, and blocks objects, base tags and native form submissions (`extensionPagesPolicy`).
+    Release and regtest builds deny other resources by default, allowing stylesheets, fonts and images only from the extension.
+    `connect-src` allows the extension to load its own miniscript engine and to make HTTP and HTTPS requests because users can choose servers after installation.
+    Saffron checks the servers as described in section 7.
     None of these requests sends a referrer.
+    The dev server leaves these extra restrictions off so Vite can inject styles and connect over a WebSocket.
 - **Page boundary.**
   - The MAIN-world script exposes only the frozen `window.saffron` object.
   - Any script in the page can post to the bridge, so the bridge trusts nothing a message says about who sent it.
