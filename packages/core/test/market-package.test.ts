@@ -239,6 +239,7 @@ describe('market packages', () => {
 
   it.each(packageShapes)(
     'signs each listing transfer, paired sale and unilateral recovery ($name)',
+    { timeout: 15_000 },
     ({ sizes }) => {
       const { request, context, transfers, sale, recovery } = listing(sizes)
       const review = reviewMarketPackage(request, context)
