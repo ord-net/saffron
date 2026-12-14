@@ -152,7 +152,7 @@ export function emptyAccountState(): AccountState {
   }
 }
 
-export function accountStateKey(walletId: string, network: WalletNetwork): string {
+export function accountStateKey(walletId: string, network: BitcoinNetwork['name']): string {
   return `${walletId}:${network}`
 }
 
