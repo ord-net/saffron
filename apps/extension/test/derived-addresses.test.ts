@@ -1,16 +1,17 @@
 import { gapLimit, networks } from '@saffron/core'
+import { sealJson } from '@saffron/vault'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
-import { lock } from '../src/background/services/session'
+import { lock, requireSession } from '../src/background/services/session'
 import { syncActiveWallet } from '../src/background/services/sync'
 import { walletAddresses } from '../src/background/services/wallet-addresses'
 import { addLedgerWallet, requireActiveWallet } from '../src/background/services/wallets'
 import { maximumKeptAddresses } from '../src/background/state/derived-addresses'
-import { localKeys, sessionKeys } from '../src/shared/storage-keys'
-import { restartServiceWorker, startWallet } from './service-setup'
+import { localKeys } from '../src/shared/storage-keys'
+import { restartBrowser, restartServiceWorker, startWallet, vaultPassword } from './service-setup'
 import { ledgerOf } from './software-ledger'
 
-const key = sessionKeys.derivedAddresses
+const key = localKeys.derivedAddresses
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -41,7 +42,7 @@ it('reuses public derivations on the first paint and sync after Chrome stops the
   const core = await import('@saffron/core')
   const payments = vi.spyOn(core, 'paymentAddress')
   const ordinals = vi.spyOn(core, 'ordinalsAddress')
-  const writes = vi.spyOn(fakeBrowser.storage.session, 'set')
+  const writes = vi.spyOn(fakeBrowser.storage.local, 'set')
   expect((await appState()).primaryOrdinalsAddress).toBe(protectedAddress.address)
   const synced = await worker.syncActiveWallet()
   expect(synced.utxos).toEqual(initial.utxos)
@@ -61,6 +62,34 @@ it('reuses public derivations on the first paint and sync after Chrome stops the
     ['receive', gapLimit + 1],
   ])
   expect(ordinals).not.toHaveBeenCalled()
+})
+
+it('unlocks after Chrome quits without deriving the same addresses, and finds new payments', async () => {
+  const chain = await startWallet()
+  const { addresses } = await syncActiveWallet()
+  const primary = addresses.ordinals(0).address
+  const receive = addresses.payment('receive', 0).address
+  await restartBrowser()
+  const kept = await fakeBrowser.storage.local.get(key)
+  expect(kept[key]).toBeDefined()
+  expect(JSON.stringify(kept)).not.toContain(primary)
+  expect(JSON.stringify(kept)).not.toContain(receive)
+  chain.fund(receive, 10_000n)
+
+  const worker = await restartServiceWorker()
+  const { handlers } = await import('../src/background/handlers')
+  const core = await import('@saffron/core')
+  const payments = vi.spyOn(core, 'paymentAddress')
+  const ordinals = vi.spyOn(core, 'ordinalsAddress')
+  expect((await handlers['app.state'](null)).primaryOrdinalsAddress).toBeNull()
+  const opened = await handlers['vault.unlock']({ password: vaultPassword })
+  expect(opened.primaryOrdinalsAddress).toBe(primary)
+  const synced = await worker.syncActiveWallet()
+  expect(synced.snapshot.balances.total).toBe('10000')
+  expect(ordinals).not.toHaveBeenCalled()
+  expect(payments.mock.calls.map(([, chain, index]) => [chain, index])).toEqual([
+    ['receive', gapLimit],
+  ])
 })
 
 it('issues the next receive address and signs with the right change after a restart', async () => {
@@ -115,10 +144,10 @@ it('keeps only the last synced standard account and never mixes wallets or netwo
   )
   expect(synced.addresses.ordinals(0)).toEqual(first.ordinals(0))
   await wallets.removeWallet(ledger.id)
-  expect(await fakeBrowser.storage.session.get(key)).toEqual({})
+  expect(await fakeBrowser.storage.local.get(key)).toEqual({})
 })
 
-it('limits the session copy and derives the rest on demand', async () => {
+it('limits the sealed copy and derives the rest on demand', async () => {
   await startWallet()
   const addresses = await walletAddresses(await requireActiveWallet(), networks.regtest)
   for (let index = 0; index <= maximumKeptAddresses; index++) addresses.payment('receive', index)
@@ -138,18 +167,30 @@ it('refuses a different sealed record in place of the public derivations', async
   await syncActiveWallet()
   const { walletState } = localKeys
   const local = await fakeBrowser.storage.local.get(walletState)
-  await fakeBrowser.storage.session.set({ [key]: local[walletState] })
+  await fakeBrowser.storage.local.set({ [key]: local[walletState] })
   const worker = await restartServiceWorker()
   await expect(worker.syncActiveWallet()).rejects.toThrow('failed authentication')
 })
 
-it('removes the session copy even if a lock lands while Chrome writes it', async () => {
+it('derives addresses afresh when the sealed copy has another format', async () => {
   await startWallet()
-  const session = fakeBrowser.storage.session
-  const write = session.set.bind(session)
+  const { addresses } = await syncActiveWallet()
+  const { dataKey, vaultId } = await requireSession()
+  const sealed = await sealJson(dataKey, vaultId, key, { format: -1 })
+  await fakeBrowser.storage.local.set({ [key]: sealed })
+  const worker = await restartServiceWorker()
+  const synced = await worker.syncActiveWallet()
+  expect(synced.addresses.ordinals(0)).toEqual(addresses.ordinals(0))
+  expect(await fakeBrowser.storage.local.get(key)).not.toEqual({ [key]: sealed })
+})
+
+it('keeps the sealed copy even if a lock lands while Chrome writes it', async () => {
+  await startWallet()
+  const local = fakeBrowser.storage.local
+  const write = local.set.bind(local)
   const started = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
-  vi.spyOn(session, 'set').mockImplementation(async (items) => {
+  vi.spyOn(local, 'set').mockImplementation(async (items) => {
     if (key in items) {
       started.resolve()
       await released.promise
@@ -161,5 +202,6 @@ it('removes the session copy even if a lock lands while Chrome writes it', async
   await lock()
   released.resolve()
   await expect(syncing).rejects.toThrow('locked')
-  expect(await session.get(key)).toEqual({})
+  expect((await local.get(key))[key]).toBeDefined()
+  expect(await fakeBrowser.storage.session.get(key)).toEqual({})
 })

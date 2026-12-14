@@ -197,7 +197,7 @@ describe('custom endpoints', () => {
     expect((await loadSettings()).endpoints).toEqual({})
   })
 
-  it('drop the snapshot read from the old servers, and its sealed copy', async () => {
+  it('drop the old snapshot, its sealed copy and the saved addresses', async () => {
     const walletId = (await requireActiveWallet()).id
     const snapshotKey = sessionKeys.snapshot(walletId, 'regtest')
     const sealedKey = localKeys.sealedSnapshot(walletId, 'regtest')
@@ -206,13 +206,16 @@ describe('custom endpoints', () => {
 
     expect(await fakeBrowser.storage.session.get(snapshotKey)).toHaveProperty(snapshotKey)
     expect(await fakeBrowser.storage.local.get(sealedKey)).toHaveProperty(sealedKey)
+    expect(await fakeBrowser.storage.local.get(localKeys.derivedAddresses)).toHaveProperty(
+      localKeys.derivedAddresses,
+    )
 
     grant(custom)
     serveAt(custom)
     await setEndpoints({ network: 'regtest', endpoints: custom })
 
     expect(await fakeBrowser.storage.session.get(snapshotKey)).toEqual({})
-    expect(await fakeBrowser.storage.local.get(sealedKey)).toEqual({})
+    expect(await fakeBrowser.storage.local.get([sealedKey, localKeys.derivedAddresses])).toEqual({})
   })
 
   it('are asked for the history of an address a sync was reading from the old servers', async () => {

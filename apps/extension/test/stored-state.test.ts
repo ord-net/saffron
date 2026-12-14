@@ -626,24 +626,30 @@ describe('stored wallet state', () => {
     expect((await loadWalletState()).wallets).toEqual([])
   })
 
-  it('leaves nothing of a snapshot a sync was storing when Saffron was reset', async () => {
-    chain.fund(await paymentAddress('receive', 0), 50_000n)
+  it.each(['snapshot', 'derived addresses'])(
+    'leaves nothing of the %s a sync was storing when Saffron was reset',
+    async (part) => {
+      chain.fund(await paymentAddress('receive', 0), 50_000n)
 
-    const write = holdWrite(sessionKeys.snapshot(state.wallets[0]?.id ?? '', 'regtest'))
-    const syncing = syncActiveWallet()
+      const write =
+        part === 'snapshot'
+          ? holdWrite(sessionKeys.snapshot(state.wallets[0]?.id ?? '', 'regtest'))
+          : holdWrite(localKeys.derivedAddresses, 'local')
+      const syncing = syncActiveWallet()
 
-    await write.held
+      await write.held
 
-    const resetting = resetVault()
+      const resetting = resetVault()
 
-    await macrotask()
-    write.release()
-    await resetting
-    await expect(syncing).rejects.toBeInstanceOf(LockedError)
+      await macrotask()
+      write.release()
+      await resetting
+      await expect(syncing).rejects.toBeInstanceOf(LockedError)
 
-    expect(await fakeBrowser.storage.session.get(null)).toEqual({})
-    expect(await fakeBrowser.storage.local.get(null)).toEqual({})
-  })
+      expect(await fakeBrowser.storage.session.get(null)).toEqual({})
+      expect(await fakeBrowser.storage.local.get(null)).toEqual({})
+    },
+  )
 
   it("leaves nothing of a wallet's total that was being recorded when Saffron was reset", async () => {
     const write = holdWrite(sessionKeys.walletTotals('regtest'))

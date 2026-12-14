@@ -3,6 +3,7 @@ import type { WalletNetwork } from './wallet-types'
 export const localKeys = {
   vault: 'vault',
   walletState: 'wallet-state',
+  derivedAddresses: 'derived-addresses',
   settings: 'settings',
   walletSecret: (walletId: string) => `wallet-secret:${walletId}`,
   sealedSnapshot: (walletId: string, network: WalletNetwork) =>
@@ -28,7 +29,6 @@ export const sessionKeys = {
   unansweredPlan: 'unanswered-plan',
   pendingSpends: 'pending-spends',
   lastReads: 'last-reads',
-  derivedAddresses: 'derived-addresses',
   addressScans: 'address-scans',
   sitePauses: 'site-pauses',
   siteDocuments: 'site-documents',
