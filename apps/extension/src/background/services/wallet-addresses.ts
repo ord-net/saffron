@@ -18,8 +18,10 @@ import {
   type WalletLayout,
 } from '@saffron/core'
 import { hex } from '@scure/base'
+import { derivedAddressesFor } from '../state/derived-addresses'
 import {
   type AccountKeys,
+  accountStateKey,
   otherNetworkMessage,
   type PrivateKeyWalletRecord,
   type WalletRecord,
@@ -42,7 +44,7 @@ export type WalletAddresses = {
   payment: (chain: AddressChain, index: number) => WalletAddress
 }
 
-const derivedAddresses = new Map<string, WalletAddress>()
+const singleAddresses = new Map<string, WalletAddress>()
 
 export async function walletAddresses(
   record: WalletRecord,
@@ -181,16 +183,17 @@ function standardAddresses(
   network: BitcoinNetwork,
 ): WalletAddresses {
   const account: StandardAccount = { network, ...keys }
+  const addresses = derivedAddressesFor(accountStateKey(walletId, network.name))
 
   return {
     layout: 'lanes',
     ordinalsChain: true,
     ordinals: (index) =>
-      memoized(`${walletId}:${network.name}:ordinals:${index}`, () =>
+      memoized(addresses, `ordinals:${index}`, () =>
         toWalletAddress(ordinalsAddress(account, index), 'ordinals'),
       ),
     payment: (chain, index) =>
-      memoized(`${walletId}:${network.name}:${chain}:${index}`, () =>
+      memoized(addresses, `${chain}:${index}`, () =>
         toWalletAddress(paymentAddress(account, chain, index), chain),
       ),
   }
@@ -200,7 +203,7 @@ export function singleAddress(
   { publicKey, scriptType }: PrivateKeyWalletRecord,
   network: BitcoinNetwork,
 ): WalletAddress {
-  return memoized(`single:${network.name}:${scriptType}:${publicKey}`, () => {
+  return memoized(singleAddresses, `${network.name}:${scriptType}:${publicKey}`, () => {
     const output = scriptOutput(hex.decode(publicKey), scriptType, network)
 
     return {
@@ -226,14 +229,18 @@ function toWalletAddress(derived: DerivedAddress, role: AddressRole): WalletAddr
   }
 }
 
-function memoized(key: string, derive: () => WalletAddress): WalletAddress {
-  const existing = derivedAddresses.get(key)
+function memoized(
+  addresses: Map<string, WalletAddress>,
+  key: string,
+  derive: () => WalletAddress,
+): WalletAddress {
+  const existing = addresses.get(key)
 
   if (existing) return existing
 
   const derived = derive()
 
-  derivedAddresses.set(key, derived)
+  addresses.set(key, derived)
 
   return derived
 }

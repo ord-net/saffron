@@ -28,6 +28,7 @@ export const sessionKeys = {
   unansweredPlan: 'unanswered-plan',
   pendingSpends: 'pending-spends',
   lastReads: 'last-reads',
+  derivedAddresses: 'derived-addresses',
   addressScans: 'address-scans',
   sitePauses: 'site-pauses',
   siteDocuments: 'site-documents',

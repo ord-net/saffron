@@ -574,6 +574,7 @@ A miniscript wallet whose backup isn't saved yet shows **Back up** in its row, w
     Routine sync derives addresses in a skipped range only when a transaction contains an unfamiliar address of the kind used on that path.
     Both routine sync and manual scans yield between groups of derivations during a long search so the service worker can answer other requests.
     When Chrome restarts the worker, it reuses completed checks from the cached transaction histories for the same address ranges.
+    It can also reuse public addresses it already derived (section 13), with every window still checked against Esplora.
     The chains are the payment lane's receive and change chains and, for a seed or a Ledger, the ordinals lane's (`discoverUsedIndexes`).
     The receive chain is also checked 20 addresses past the last one the wallet issued or reserved (`handedOutReceive`, kept in its state), where a marketplace payout may wait past the gap, and the wallet knows those addresses as its own (`ownAddressLookup`).
     The first ordinals address is read whether or not it is used.
@@ -2730,6 +2731,13 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
 
 How the snapshot works:
 
+- A seed or Ledger wallet's sync keeps the first 128 addresses the worker derived for that wallet and network, up to about 60 KB sealed (`maximumKeptAddresses` in `background/state/derived-addresses.ts`).
+  This covers the three 20-address windows of a routine scan and leaves room for used addresses.
+  The worker keeps one such copy in `chrome.storage.session` under `sessionKeys.derivedAddresses`, separate from the snapshot, and writes it only when the account or the number of addresses kept changes.
+  Since **Receive** and change use the same addresses, the vault's data key seals the wallet ID and network together with the addresses, public keys, scripts and paths.
+  When Chrome starts the worker again, `restoreDerivedAddresses` opens and authenticates them alongside the wallet state, in time for the first screen's primary protected address and the first sync.
+  The worker derives any missing addresses as usual.
+  A lock, wallet removal or change of chain servers drops the session copy.
 - After each successful sync, the service worker writes a ready-to-render snapshot (balances, coins, inscriptions, recent activity, and what the collections API last answered, section 7) to `chrome.storage.session`.
   The service worker answers `app.state`, unlocks and wallet switches without the snapshot (`RemoteAppState`), so cached first paints and metadata refreshes never send the snapshot through runtime messaging (a subsequent `wallet.sync` still returns the synced snapshot).
   Once unlocked, a wallet page reads the active wallet's snapshot directly from `chrome.storage.session` (the approval window skips it and reads only metadata), then watches session storage for updates and removals (`storage.session.onChanged`, so the sealed snapshots written to local storage never reach it).
