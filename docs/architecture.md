@@ -1675,9 +1675,10 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The text (`signInText`) names the portal's origin, a random nonce and when it was written, and holds for five minutes.
   The relay checks it names its `PORTAL_ORIGIN`, is fresh, and its nonce unused, then the signature, keeps the nonce until the text expires (`signInExpiresAt`), and answers a session that lasts 30 days, which the portal keeps in `localStorage` with the account and list key.
   **Sign out** in the account's menu ends the session at the relay too, and a session the relay no longer knows sends the portal back to sign-in.
-  The browser forgets the session before the relay is asked to (`signOut`), so a tab closed while the relay is slow keeps nothing that holds it.
-  The request is sent with `keepalive`, so it reaches the relay though the tab closes first (`deleteSession`).
-  A session the relay never heard end stays good there until its 30 days pass, held by nothing, and the sign-in page says nothing of it.
+  The tab ends its session and clears the account's data before asking the relay to sign out (`signOut`).
+  The request uses `keepalive` so it can finish after the tab closes (`deleteSession`).
+  If browser storage refuses a removal, the other cleanups and the relay request still run, and the sign-in page warns that reopening the portal may show wallets.
+  If the relay doesn't confirm sign-out, the page warns that the session may still work there until it expires.
   Every tab shares the browser's storage, so a tab whose session another tab signed out, or the relay ended there, ends it too and goes back to sign-in (`followOtherTabs` in `account/session.ts`).
   A sign-in in another tab leaves a tab's session as it is.
   A page the browser kept while its tab was at another site hears none of that, so when Back shows it again it keeps its session only while the browser's storage still holds that one, and goes back to sign-in otherwise (`pageshow`, in `followOtherTabs`).
@@ -1940,6 +1941,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   It shows no checksum, which a filed twin can match.
   **Restore wallet** there adds it under the backup's own name, as **Add wallet** on the same screen adds pasted text (section 9, Import), and is off for a wallet Saffron would refuse, with the reason.
 - **Opening a wallet from its backup.** A wallet can outlive what the relay keeps for it, on a relay that dropped the events an earlier version kept (**Relay** below) or one that started fresh, so **Open backup**, on the start page and in the menu of the account's wallets, sets the wallet up again under a new secret (`restoreWallet` and `restoredWallet` in `apps/portal/src/setup/restore.ts`).
+  Choosing another file, dismissing the selection or ending the session discards a pending file read and any error it returns (`pickBackup`).
   The portal holds no keys, so it reads the file's header, then asks for one of the wallet's keys: pasted as `[fingerprint/path]xpub` (a Saffron user copies theirs from the wallet's details), or **Use a Ledger**, which reads the device's key at BIP138's common paths for the network (accounts 0 to 9 of BIP87, BIP48's two scripts, BIP86, BIP84, BIP49 and BIP44, BIP87's first) and then at each path the file names, until one opens it; a file naming more paths than a Saffron wallet has keys is refused (`openWithKey` and `openWithLedger` in `apps/portal/src/setup/open-backup.ts`); a key that doesn't open it is refused.
   Saffron's **Share in portal** does the same with the backup and key Saffron hands over (`apps/portal/src/ui/pages/open-page.tsx`), unless the account's list already has the wallet, which it opens as listed instead.
   The key that opened the file is this account's, so the list remembers its slot as one this account added, and the proof card starts there; a wallet Saffron hands over has that key confirmed as it is set up, so no card shows (**Setup, keys and members** above).

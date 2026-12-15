@@ -18,6 +18,9 @@ const listKeyPattern = /^[A-Za-z0-9_-]{43}$/
 // The signed-in account, kept in this browser until it signs out or the relay ends the session.
 export const currentSession = signal<PortalSession | null>(storedSession())
 
+type SignOutFailures = { browser: boolean; relay: boolean }
+export const signOutFailures = signal<SignOutFailures | null>(null)
+
 export function signedInSession(): PortalSession {
   if (!currentSession.value) throw new Error(signInFirstMessage)
 
@@ -39,24 +42,43 @@ export function signedInWithSaffron(): boolean {
 
 export function startSession(session: PortalSession): void {
   localStorage.setItem(storageKey, JSON.stringify(session))
+  signOutFailures.value = null
   currentSession.value = session
 }
 
-const endListeners = new Set<() => void>()
+type EndListener = (ended: PortalSession) => void
+const endListeners = new Set<EndListener>()
 
 // What this tab keeps for the signed-in account goes with its session, however it ends.
-export function onSessionEnd(listener: () => void): void {
+export function onSessionEnd(listener: EndListener): void {
   endListeners.add(listener)
 }
 
 // Only the session that ended: another tab may have signed in again since.
-export function endSession(ended: PortalSession): void {
-  if (storedSession()?.session === ended.session) localStorage.removeItem(storageKey)
-  if (currentSession.value?.session !== ended.session) return
+export function endSession(ended: PortalSession): SignOutFailures | null {
+  const current = currentSession.value?.session === ended.session
+  let failed = false
 
-  currentSession.value = null
+  if (current) currentSession.value = null
 
-  for (const listener of endListeners) listener()
+  // If one cleanup fails, the others still have to run.
+  function clear(listener: EndListener) {
+    try {
+      listener(ended)
+    } catch {
+      failed = true
+    }
+  }
+
+  clear(() => {
+    if (storedSession()?.session === ended.session) localStorage.removeItem(storageKey)
+  })
+  if (!current) return null
+
+  for (const listener of endListeners) clear(listener)
+  signOutFailures.value = { browser: failed, relay: false }
+
+  return signOutFailures.value
 }
 
 // Every tab shares this browser's storage, so a session another tab signed out, or the relay ended

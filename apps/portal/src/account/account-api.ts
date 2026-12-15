@@ -82,7 +82,7 @@ async function call(
     throw new Error(unreachableRelayMessage)
   }
 
-  if (answer.ok || answer.status === 409) return answer
+  if (answer.ok || (method === 'PUT' && answer.status === 409)) return answer
 
   const { error } = parseObject(await answer.text()) ?? {}
 

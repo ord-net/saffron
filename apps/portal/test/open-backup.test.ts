@@ -2,8 +2,11 @@ import { keyExpressionAt, networks } from '@saffron/core'
 import type { LedgerSession } from '@saffron/ledger'
 import { backupFile, compileWallet, shownKeyNames } from '@saffron/miniscript'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { endSession, startSession } from '../src/account/session'
 import { openWithLedger } from '../src/setup/open-backup'
+import { backupProblem, pickBackup, pickedBackup } from '../src/ui/shell/picked-backup'
 import { loadEngine } from './engine'
+import { addressSession } from './session-fixture'
 import { accountKey, network } from './wallet-fixtures'
 
 const ledgerSeed = new Uint8Array(32).fill(8)
@@ -31,7 +34,7 @@ vi.mock('@saffron/ledger', () => ({
 
 beforeAll(loadEngine)
 
-describe('opening a backup with a Ledger', () => {
+describe('opening a backup', () => {
   let contents: string
 
   beforeAll(() => {
@@ -51,7 +54,28 @@ describe('opening a backup with a Ledger', () => {
     }).contents
   })
 
-  it('finds its key at a path the backup names', async () => {
+  it('drops a file still being read when its account signs out', async () => {
+    startSession(addressSession)
+    const reading = pickBackup(new File([contents], 'vault.txt'))
+
+    endSession(addressSession)
+    await reading
+
+    expect(pickedBackup.value).toBeNull()
+    expect(backupProblem.value).toBeNull()
+  })
+
+  it('shows no error from an earlier selection after another file is picked', async () => {
+    const first = pickBackup(new File(['wrong file'], 'wrong.txt'))
+    const second = pickBackup(new File([contents], 'vault.txt'))
+
+    await Promise.all([first, second])
+
+    expect(pickedBackup.value?.name).toBe('vault.txt')
+    expect(backupProblem.value).toBeNull()
+  })
+
+  it('finds a Ledger key at a path the backup names', async () => {
     connectedSeed = ledgerSeed
     asked.length = 0
 

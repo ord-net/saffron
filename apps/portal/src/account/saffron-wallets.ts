@@ -4,7 +4,7 @@ import { maximumWalletIdLength, type PortalWallet } from '@saffron/provider'
 import { portalNetwork } from '../config'
 import { secretOfHash } from '../events/invite-link'
 import { isWalletSecret } from '../events/wallet-keys'
-import { currentSession, onSessionEnd, storedSession } from './session'
+import { currentSession, onSessionEnd, type PortalSession, storedSession } from './session'
 
 // The miniscript wallets Saffron named when the account signed in with it, each with the secret of
 // the invite link Saffron keeps for it, if any, and then the wallet as Saffron's backup keeps it:
@@ -72,28 +72,26 @@ export function linkSaffronWallet(
   store({ account: stored.account, wallets: linked(stored.wallets) })
 }
 
-export function forgetSaffronWallets(): void {
-  localStorage.removeItem(storageKey)
-  saffronWallets.value = []
-}
-
 // They go with the session they were named in, however it ends. Every tab shares this browser's
 // storage, so those of a sign-in in another tab since, which replaced them, stay for that tab.
-function forgetWithSession(): void {
-  const stored = readStored()
+export function forgetSaffronWallets(ended?: PortalSession): void {
+  saffronWallets.value = []
 
-  if (stored && stored.account === storedSession()?.account) {
-    saffronWallets.value = []
-    return
+  if (ended) {
+    const session = storedSession()
+
+    if (session && session.session !== ended.session && readStored()?.account === session.account) {
+      return
+    }
   }
 
-  forgetSaffronWallets()
+  localStorage.removeItem(storageKey)
 }
 
-onSessionEnd(forgetWithSession)
+onSessionEnd(forgetSaffronWallets)
 
 // A session that expired, or was signed out in another tab, ended with nobody to hear it.
-if (currentSession.value === null) forgetWithSession()
+if (currentSession.value === null) forgetSaffronWallets()
 
 function store(stored: StoredWallets): void {
   localStorage.setItem(storageKey, JSON.stringify(stored))

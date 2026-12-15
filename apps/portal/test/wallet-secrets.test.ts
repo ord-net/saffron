@@ -4,7 +4,7 @@ import { newWalletSecret, walletIdOf } from '../src/events/wallet-keys'
 import { addressSession, saffronSession } from './session-fixture'
 
 vi.mock('../src/account/account-api', () => ({
-  deleteSession: vi.fn(),
+  deleteSession: vi.fn(async () => {}),
   readWalletList: vi.fn(),
   writeWalletList: vi.fn(),
 }))
@@ -191,6 +191,22 @@ describe("a wallet's secret from its ID", () => {
     expect(currentSession.value).toBeNull()
     expect(localStorage.getItem('saffron-portal-session')).toBeNull()
     expect(first.walletSecret(walletIdOf(opened))).toBeNull()
+  })
+
+  it('keeps a late sign-out failure out of the next session', async () => {
+    await loaded()
+    const { deleteSession } = await import('../src/account/account-api')
+    const { signOut } = await import('../src/account/sign-in')
+    const { currentSession, signOutFailures, startSession } = await import('../src/account/session')
+
+    vi.mocked(deleteSession).mockRejectedValueOnce(new Error('Offline'))
+    const ending = signOut(addressSession)
+
+    startSession(saffronSession)
+    await expect(ending).rejects.toThrow('Offline')
+
+    expect(currentSession.value).toEqual(saffronSession)
+    expect(signOutFailures.value).toBeNull()
   })
 
   // A session that expired, or was signed out in another tab, ends with nobody to hear it.

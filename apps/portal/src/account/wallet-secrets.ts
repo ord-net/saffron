@@ -69,8 +69,8 @@ export async function leaveWallet(secret: string): Promise<void> {
 // The wallets a tab opened are the signed-in account's, so they go with its session: signed out
 // here, or ended by the relay, the next account to sign in on this tab opens none of them.
 function forgetOpenedWallets(): void {
-  sessionStorage.removeItem(storageKey)
   invited.value = []
+  sessionStorage.removeItem(storageKey)
 }
 
 onSessionEnd(forgetOpenedWallets)
