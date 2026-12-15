@@ -351,7 +351,7 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
 - PRF output only unlocks the vault.
   It never derives signing keys.
 - **Showing a seed's phrase again.** Being unlocked isn't enough to see a seed wallet's words: the screen asks for the password or a passkey again, and asks for a passkey by itself as the unlock screen does.
-  The service worker opens the vault's envelope with what was given (`confirmIdentity`) and only then reads the wallet's sealed secret (`recoveryPhrase`).
+  The service worker opens the vault's envelope with what was given and checks the unlock methods again before reading the sealed secret (`withConfirmedIdentity` in `background/services/session.ts`, called by `recoveryPhrase`).
   The key that envelope opens must be the one the session holds, else it is refused (`otherKeyMessage`): whoever can write the stored record could add an envelope that opens with a password or passkey of their own, around a key of their own, and Saffron would stay unlocked beside it.
   It returns the words and whether the wallet has a BIP39 passphrase, never the passphrase; the screen says restoring needs it.
   The words stay in that screen's memory only, which popup memory doesn't keep.
@@ -367,13 +367,15 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
 
 - When creating a vault, the user picks a password or a passkey.
   Settings can set or change a password, add passkeys, and remove any method but the last.
-  Being unlocked isn't enough for any of those, as it isn't for a seed's phrase (above): a sheet asks for the password or a passkey again, and the service worker checks it before it changes the vault (`confirmIdentity`, first in `setPassword`, `addPasskey`, `removePasskey` and `removePassword` in `background/services/session.ts`).
+  Each change asks for the password or a passkey again, and the service worker checks it against the record it changes (`changeUnlockMethods` in `background/services/session.ts`).
   The check guards what Saffron's own screens can ask for, not the data key: session storage holds that key for every Saffron page while it is unlocked, so someone who can run code in one, with its developer tools say, needs no proof.
   Otherwise someone at an unlocked Saffron could set a password or add a passkey of their own, which shows the phrase and unlocks Saffron from then on.
   A removal takes a method that stays, a passkey to remove the password and the password or another passkey to remove a passkey, so what is left is known to work.
   Adding a passkey checks the password or passkey before the authenticator makes the new one (`vault.confirmIdentity`), so a wrong password leaves no passkey behind.
   Setting or changing a password wraps the same data key under a fresh Argon2id envelope (`setPassword` in `packages/vault`), wiping the session key copy afterwards and refusing to write if Saffron locked while Argon2id ran.
-  Every change to the unlock methods wipes the copies of the session key it decoded, whether it worked or failed: the one the check of who is there compares (`confirmIdentity`), and the one a new passkey or a removal reads the session with (`addPasskey`, `removePasskey`, `removePassword`).
+  An unlock, a change of unlock methods or a request to see a recovery phrase fails if another change to the unlock methods landed while Saffron was checking or wrapping the key.
+  The worker does that work outside the session queue so a lock can interrupt it, then checks the vault record in the same turn as it starts the session, writes the change or reads the phrase (`inCurrentVault`).
+  Each change wipes its copy of the session key whether it succeeds or fails.
   Known low: every other read that needs the session decodes a copy too, which nothing wipes (`requireSession`), so those wipes clear a change's own copies and not the service worker's memory of the key, which session storage holds anyway while Saffron is unlocked.
   Each passkey is named from what WebAuthn reports about the authenticator (**Touch ID**, **Windows Hello**, **This device**, **Security key**, **Phone or tablet**, or **Passkey**; `enrolledPasskeyLabel` in `ui/passkeys/labels.ts`) and listed under **Unlock methods** with its kind and enrollment date (`describePasskey`), while older placeholder labels (`Saffron wallet` and dated `Passkey` names) display as the OS's passkey wording instead.
   When only one method is set, Settings marks it **Active** instead of offering **Remove**, and when no passkey is enrolled yet, lists the passkey option as **Not set**.
@@ -400,10 +402,9 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   Locking removes everything there except the kept snapshots (section 13), the Wallets list's totals and the site documents (section 4): the popup's memory, paused sites and the addresses' last reads go with it.
   A send under review whose plan was still being stored when Saffron locked is removed again, secrets and all, and fails as locked, as a read of the wallet state or of a wallet's key that a lock crosses does (`watchForLock`).
   A private key whose script type was still being read from the network when Saffron locked fails as locked too, so one given to a vault that was reset meanwhile is added to no vault opened since (`addPrivateKeyWallet`).
-  So does a new password or passkey whose copy of the vault's key was still being sealed when Saffron locked, so a reset meanwhile has no vault written back behind it (`setPassword`, `addPasskey`).
+  A change to the unlock methods under way when Saffron locks either finishes before the lock or fails as locked, so a reset never gets the vault written back behind it.
   Known low: a request approved before a lock, whose key was read before it, still answers after it, as a signature or a portal sign-in does.
   Known low: a reset while a key is being added can leave that key's sealed copy behind the clear, which no later vault opens.
-  Known low: two changes to the unlock methods under way together, as from two windows, can leave the first undone.
   Known low: a wallet's key and its record are two writes, so one that fails leaves a sealed key with no wallet beside it, after an import or a removal.
 - Each signing operation decrypts one key, signs, and wipes it from memory.
   No seed stays in the service worker's memory between calls.

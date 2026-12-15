@@ -4,6 +4,7 @@ import { base64 } from '@scure/base'
 import { h } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
+import { recoveryPhrase } from '../src/background/services/recovery-phrase'
 import {
   addPasskey,
   createVault,
@@ -19,6 +20,7 @@ import {
   vaultStatus,
 } from '../src/background/services/session'
 import { resetVault } from '../src/background/services/vault-reset'
+import { addMnemonicWallet } from '../src/background/services/wallets'
 import type { IdentityProof, PasskeySummary } from '../src/shared/wallet-types'
 import { formatDate } from '../src/ui/format/time'
 import { UnlockMethods } from '../src/ui/pages/popup/unlock-methods'
@@ -43,8 +45,7 @@ import {
   submitEvent,
   walletState,
 } from './popup-render'
-
-const password = 'correct horse battery'
+import { mnemonic, vaultPassword as password } from './service-setup'
 
 function passkey(credentialId: string, fill: number) {
   return {
@@ -90,35 +91,73 @@ describe('changing how Saffron unlocks', () => {
     expect(await passkeyIds()).toEqual(['phone', 'laptop'])
   })
 
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('adds no passkey to a vault that was reset while its key was sealed for it', async () => {
     const seal = vault.addPasskey
-    let release = () => {}
-    let entered = () => {}
-    const released = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const sealingStarted = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const sealing = vi.spyOn(vault, 'addPasskey').mockImplementation(async (...given) => {
-      entered()
-      await released
 
-      return seal(...given)
-    })
-
-    try {
-      const adding = addPasskey(phone, { password })
-
-      await sealingStarted
+    vi.spyOn(vault, 'addPasskey').mockImplementationOnce(async (...args) => {
       await resetVault()
-      release()
+      return seal(...args)
+    })
 
-      await expect(adding).rejects.toBeInstanceOf(LockedError)
-      expect(await fakeBrowser.storage.local.get(null)).toEqual({})
-    } finally {
-      sealing.mockRestore()
-    }
+    await expect(addPasskey(phone, { password })).rejects.toBeInstanceOf(LockedError)
+    expect(await fakeBrowser.storage.local.get(null)).toEqual({})
+  })
+
+  it.each([
+    ['unlock', () => unlockWithPasskey('phone', phone.prfOutput)],
+    ['show the recovery phrase', (id: string) => recoveryPhrase(id, withPhone)],
+    ['add a passkey', () => addPasskey(laptop, withPhone)],
+    ['set a password', () => setPassword('new password', withPhone)],
+    ['remove the password', () => removePassword(withPhone)],
+  ] as const)('a passkey removed during confirmation cannot %s', async (_, use) => {
+    const wallet = await addMnemonicWallet({ name: '', mnemonic, passphrase: '' })
+    await addPasskey(phone, { password })
+    await addPasskey(passkey('desk', 9), withPhone)
+
+    const open = vault.unlockWithPasskey
+
+    vi.spyOn(vault, 'unlockWithPasskey').mockImplementationOnce(async (...args) => {
+      await removePasskey('phone', { password })
+      return open(...args)
+    })
+
+    await expect(use(wallet.id)).rejects.toThrow('Unlock methods changed')
+    expect(await passkeyIds()).toEqual(['desk'])
+    await lock()
+    await unlock(password)
+  })
+
+  it('rejects a password that was replaced during unlock', async () => {
+    await addPasskey(phone, { password })
+
+    const open = vault.unlockWithPassword
+
+    vi.spyOn(vault, 'unlockWithPassword').mockImplementationOnce(async (...args) => {
+      await setPassword('fresh password', withPhone)
+      return open(...args)
+    })
+
+    await expect(unlock(password)).rejects.toThrow('Unlock methods changed')
+    await lock()
+    await unlock('fresh password')
+  })
+
+  it('keeps the removal that landed while another passkey was being sealed', async () => {
+    await addPasskey(phone, { password })
+
+    const seal = vault.addPasskey
+
+    vi.spyOn(vault, 'addPasskey').mockImplementationOnce(async (...args) => {
+      await removePasskey('phone', { password })
+      return seal(...args)
+    })
+
+    await expect(addPasskey(laptop, { password })).rejects.toThrow('Unlock methods changed')
+    expect(await passkeyIds()).toEqual([])
   })
 
   it('removes the password only for a passkey, which stays', async () => {
@@ -277,8 +316,7 @@ describe("the session key's copies in a change to the unlock methods", () => {
 
     const copies = decoded.mock.results.map(({ value }) => value)
 
-    expect(copies).toHaveLength(3)
-    expect(copies).toEqual([wiped, wiped, wiped])
+    expect(copies).toEqual([wiped, wiped])
   })
 
   it('are wiped once a password is set, and when a passkey is refused as already added', async () => {
@@ -291,8 +329,7 @@ describe("the session key's copies in a change to the unlock methods", () => {
 
     const copies = decoded.mock.results.map(({ value }) => value)
 
-    expect(copies).toHaveLength(4)
-    expect(copies).toEqual([wiped, wiped, wiped, wiped])
+    expect(copies).toEqual([wiped, wiped])
   })
 
   it('are wiped once a passkey or the password is removed', async () => {
@@ -306,8 +343,7 @@ describe("the session key's copies in a change to the unlock methods", () => {
 
     const copies = decoded.mock.results.map(({ value }) => value)
 
-    expect(copies).toHaveLength(4)
-    expect(copies).toEqual([wiped, wiped, wiped, wiped])
+    expect(copies).toEqual([wiped, wiped])
   })
 })
 

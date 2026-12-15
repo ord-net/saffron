@@ -196,26 +196,8 @@ export const keptMethodMessage = "Confirm with an unlock method you're keeping"
 // A passkey unlocks Saffron from then on, and a removal can leave its owner locked out, so being
 // unlocked isn't enough to change the unlock methods: the password or a passkey is given again. A
 // removal takes one that stays, so what is left is known to work.
-export async function addPasskey(
-  passkey: PasskeyEnrollmentRequest,
-  proof: IdentityProof,
-): Promise<void> {
-  const locked = watchForLock()
-
-  await confirmIdentity(proof)
-
-  const { record, session } = await unlockedRecord()
-
-  try {
-    const updated = await enroll(record, session.dataKey, passkey)
-
-    // Sealing the key for the passkey leaves time for a reset: the vault it was added to is gone.
-    if (locked()) throw new LockedError()
-
-    await writeStorage('local', localKeys.vault, updated)
-  } finally {
-    session.dataKey.fill(0)
-  }
+export function addPasskey(passkey: PasskeyEnrollmentRequest, proof: IdentityProof): Promise<void> {
+  return changeUnlockMethods(proof, (record, key) => enroll(record, key, passkey))
 }
 
 export async function removePasskey(credentialId: string, proof: IdentityProof): Promise<void> {
@@ -223,43 +205,53 @@ export async function removePasskey(credentialId: string, proof: IdentityProof):
     throw new Error(keptMethodMessage)
   }
 
-  await confirmIdentity(proof)
-
-  const { record, session } = await unlockedRecord()
-
-  session.dataKey.fill(0)
-
-  await writeStorage('local', localKeys.vault, removePasskeyEnvelope(record, credentialId))
+  await changeUnlockMethods(proof, (record) => removePasskeyEnvelope(record, credentialId))
 }
 
-export async function setPassword(password: string, proof: IdentityProof): Promise<void> {
-  const locked = watchForLock()
-
-  await confirmIdentity(proof)
-
-  const { record, session } = await unlockedRecord()
-
-  try {
-    const updated = await setPasswordEnvelope(record, session.dataKey, password)
-
-    if (locked()) throw new LockedError()
-
-    await writeStorage('local', localKeys.vault, updated)
-  } finally {
-    session.dataKey.fill(0)
-  }
+export function setPassword(password: string, proof: IdentityProof): Promise<void> {
+  return changeUnlockMethods(proof, (record, key) => setPasswordEnvelope(record, key, password))
 }
 
 export async function removePassword(proof: IdentityProof): Promise<void> {
   if ('password' in proof) throw new Error(keptMethodMessage)
 
-  await confirmIdentity(proof)
+  await changeUnlockMethods(proof, removePasswordEnvelope)
+}
 
+async function changeUnlockMethods(
+  proof: IdentityProof,
+  change: (record: VaultRecord, key: Uint8Array) => VaultRecord | Promise<VaultRecord>,
+): Promise<void> {
+  const locked = watchForLock()
   const { record, session } = await unlockedRecord()
 
-  session.dataKey.fill(0)
+  try {
+    await verifyIdentity(proof, record, session.dataKey)
+    const updated = await change(record, session.dataKey)
 
-  await writeStorage('local', localKeys.vault, removePasswordEnvelope(record))
+    await inCurrentVault(record, locked, () => writeStorage('local', localKeys.vault, updated))
+  } finally {
+    session.dataKey.fill(0)
+  }
+}
+
+// Deriving and sealing keys must never hold up a lock. Only the final check and the action it
+// guards share a turn with other writes, so neither a removal nor a reset can be overwritten.
+function inCurrentVault<Result>(
+  record: VaultRecord,
+  locked: () => boolean,
+  use: () => Promise<Result>,
+): Promise<Result> {
+  return inSessionTurn(async () => {
+    const current = await loadVaultRecord()
+
+    requireSameSession(locked)
+    if (JSON.stringify(current) !== JSON.stringify(record)) {
+      throw new Error('Unlock methods changed. Try again.')
+    }
+
+    return use()
+  })
 }
 
 export async function unlockWithPasskey(credentialId: string, prfOutput: string): Promise<void> {
@@ -272,7 +264,7 @@ export async function unlockWithPasskey(credentialId: string, prfOutput: string)
     unlockWithPasskeyEnvelope(record, credentialId, prfBytes),
   )
 
-  await publishSession(dataKey, locked)
+  await publishSession(record, dataKey, locked)
 }
 
 export async function unlock(password: string): Promise<void> {
@@ -283,16 +275,16 @@ export async function unlock(password: string): Promise<void> {
 
   const dataKey = await unlockWithPassword(record, password)
 
-  await publishSession(dataKey, locked)
+  await publishSession(record, dataKey, locked)
 }
 
-async function publishSession(dataKey: Uint8Array, locked: () => boolean): Promise<void> {
+async function publishSession(
+  record: VaultRecord,
+  dataKey: Uint8Array,
+  locked: () => boolean,
+): Promise<void> {
   try {
-    await inSessionTurn(async () => {
-      if (locked()) throw new LockedError()
-
-      await activateSession(dataKey)
-    })
+    await inCurrentVault(record, locked, () => activateSession(dataKey))
   } finally {
     dataKey.fill(0)
   }
@@ -300,29 +292,46 @@ async function publishSession(dataKey: Uint8Array, locked: () => boolean): Promi
 
 export const otherKeyMessage = "This unlock method doesn't open the vault Saffron is unlocked with"
 
-// Unlocked isn't enough to show a secret or change how Saffron unlocks: whoever is at the keyboard
-// gives the password or a passkey again. It must open the key this session holds: an envelope
-// written into the stored record since the unlock opens with whatever its writer chose.
 export async function confirmIdentity(proof: IdentityProof): Promise<void> {
+  await withConfirmedIdentity(proof, async () => {})
+}
+
+export async function withConfirmedIdentity<Result>(
+  proof: IdentityProof,
+  use: () => Promise<Result>,
+): Promise<Result> {
+  const locked = watchForLock()
   const { record, session } = await unlockedRecord()
 
   try {
-    const dataKey =
-      'password' in proof
-        ? await unlockWithPassword(record, proof.password)
-        : await withPrfBytes(proof.prfOutput, (prfBytes) =>
-            unlockWithPasskeyEnvelope(record, proof.credentialId, prfBytes),
-          )
-    const opensSession =
-      dataKey.length === session.dataKey.length &&
-      dataKey.every((byte, position) => byte === session.dataKey[position])
-
-    dataKey.fill(0)
-
-    if (!opensSession) throw new TamperedVaultError(otherKeyMessage)
+    await verifyIdentity(proof, record, session.dataKey)
   } finally {
     session.dataKey.fill(0)
   }
+
+  return inCurrentVault(record, locked, use)
+}
+
+// The proof must open the key this session holds: an envelope written into the stored record
+// since the unlock opens with whatever its writer chose.
+async function verifyIdentity(
+  proof: IdentityProof,
+  record: VaultRecord,
+  sessionKey: Uint8Array,
+): Promise<void> {
+  const dataKey =
+    'password' in proof
+      ? await unlockWithPassword(record, proof.password)
+      : await withPrfBytes(proof.prfOutput, (prfBytes) =>
+          unlockWithPasskeyEnvelope(record, proof.credentialId, prfBytes),
+        )
+  const opensSession =
+    dataKey.length === sessionKey.length &&
+    dataKey.every((byte, position) => byte === sessionKey[position])
+
+  dataKey.fill(0)
+
+  if (!opensSession) throw new TamperedVaultError(otherKeyMessage)
 }
 
 // Written together so a session is never observed without its first activity timestamp.
