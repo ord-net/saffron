@@ -254,6 +254,31 @@ describe("a wallet's secret from its ID", () => {
     expect(signedIn.awaitsInvite(secret)).toBe(true)
   })
 
+  it('drops an unanswered invite even when the tab cannot remove it at sign-out', async () => {
+    const tab = await loadedAs(null)
+    const { endSession, startSession } = await import('../src/account/session')
+    const pending = tab.noteInvitedWallet(newWalletSecret())
+
+    startSession(addressSession)
+    const removal = vi.spyOn(sessionStorage, 'removeItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+
+    try {
+      expect(endSession(addressSession)).toMatchObject({ browser: true })
+    } finally {
+      removal.mockRestore()
+    }
+
+    startSession(saffronSession)
+    expect(tab.walletSecret(pending)).toBeNull()
+
+    const fresh = newWalletSecret()
+    tab.noteInvitedWallet(fresh)
+    expect(tab.awaitsInvite(fresh)).toBe(true)
+    expect(tab.walletSecret(pending)).toBeNull()
+  })
+
   it('reads none from a tab whose opened wallets are damaged', async () => {
     const secret = newWalletSecret()
 
