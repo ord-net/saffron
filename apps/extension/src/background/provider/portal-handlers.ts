@@ -9,6 +9,9 @@ import {
   signInToPortal,
   walletForPortal,
 } from '../services/portal-signing'
+import { inSessionTurn, requireSameSession, watchForLock } from '../services/session'
+import { siteWindow } from '../services/site-window'
+import { staleError } from '../services/stale-review'
 import { trustPortal } from '../services/trusted-portals'
 import { requestApproval } from './approvals'
 import {
@@ -27,23 +30,49 @@ export const portalHandlers: Record<keyof PortalRequests, ProviderHandler> = {
     requirePortalCandidate(origin)
 
     const text = signInTextOf(origin, params)
+    let shown: Awaited<ReturnType<typeof signInView>> | null = null
 
     return requestApproval(
       {
         origin,
         reasonsFor: 'trusted portals',
         viewKind: 'portal-sign-in',
-        view: () => signInView(origin),
+        view: async () => {
+          shown = await signInView(origin)
+          return shown
+        },
         // The window may stay open past the sign-in's window, so it is checked again.
         perform: async ({ walletId }) => {
           signInTextOf(origin, params)
 
-          // Trusted only once the sign-in is made: one that fails leaves no portal behind.
+          const lockedSince = watchForLock()
+          const seed = shown?.seeds.find((candidate) => candidate.walletId === walletId)
+
+          if (!shown || !seed) throw staleError('The wallet changed.', siteWindow)
+
+          const { trusted } = shown
+          const reviewed = seed.miniscriptWallets
           const signedIn = await signInToPortal(walletId, origin, text)
 
-          await trustPortal(origin)
+          if (
+            reviewed.length !== signedIn.wallets.length ||
+            signedIn.wallets.some(
+              (wallet, index) =>
+                wallet.walletId !== reviewed[index]?.walletId ||
+                wallet.name !== reviewed[index]?.name,
+            )
+          ) {
+            throw staleError('The miniscript wallets changed.', siteWindow)
+          }
 
-          return signedIn
+          // Only a window that warned about trusting a new portal can add it to Settings.
+          return inSessionTurn(async () => {
+            requireSameSession(lockedSince)
+            if (trusted) await requireTrustedPortal(origin)
+            else await trustPortal(origin)
+
+            return signedIn
+          })
         },
       },
       requesterGone,

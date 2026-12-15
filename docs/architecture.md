@@ -404,7 +404,7 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   Wallet imports check for a lock before writing a secret or adding a record, so an import started before a reset never adds a wallet to a new vault.
   A secret write already under way finishes before the lock (`saveWalletSecret` in `background/state/state-store.ts`).
   A change to the unlock methods under way when Saffron locks either finishes before the lock or fails as locked, so a reset never gets the vault written back behind it.
-  Known low: a request approved before a lock, whose key was read before it, still answers after it, as a signature or a portal sign-in does.
+  Known low: a signature made with a key read before a lock can still be returned after it.
   Known low: a wallet's key and its record are two writes, so one that fails leaves a sealed key with no wallet beside it, after an import or a removal.
 - Each signing operation decrypts one key, signs, and wipes it from memory.
   No seed stays in the service worker's memory between calls.
@@ -1849,7 +1849,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The third has backup files (**Download backup**, **Download BSMS**) above a divider and, where available, wallet/device actions (**Save to Saffron**, **Register on Ledger**); **Continue to wallet** ends the list.
   When the keys build no wallet, as when the chain's tip can't be read, the setup says why above the list, with **Try again**, and the invite link, the keys and the policy, opened, stay in sight under it.
   Adding a key via **Use Saffron** passes the slot's member statement to `getMiniscriptKey`, sharing and proving membership in a single Saffron approval, for an account that signed in with Saffron, which is what makes Saffron trust the portal (`signedInWithSaffron`); an account that signed in another way shares the key alone and proves it after.
-  Known low: Saffron checks its list as a request starts, so one under way when its portal is taken off the list still answers, and a sign-in approved before puts the portal back on it.
+  Known low: a key proof or handoff already under way when the user removes a portal can still finish.
   Known low: the portal goes by how its account signed in, not by what Saffron trusts now, so an account still signed in with Saffron at a portal the user has since taken off Saffron's list (**Remove**) has **Use Saffron** refused with "Sign in with Saffron on this portal first" until it signs in again.
   The proof follows its key before the relay sends the key back, so the portal checks it against the key it just sent, and holds it until the log has that key in its slot (`proofPosting` in `events/wallet-events.ts`, `heldProofs` in `use-event-log.ts`): another member's key may reach the slot first, and a proof of the key that lost would be the account's one claim on that slot that is ever checked (**Members**).
   With another key there first the held proof is dropped, and the slot says that key reached it first.
@@ -2306,6 +2306,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   Any https site may ask to sign in, and in a development build an http one on localhost or 127.0.0.1 too (`canTrustPortal` in `config/portal.ts`).
   **Review sign-in** shows the full portal address, the wallet under **Sign in as**, and the miniscript wallets the portal will see for that choice.
   When several wallets can sign in, choosing another updates the list before approval.
+  Before handing over the sign-in, Saffron checks the chosen seed's wallet IDs and names against that list and refuses if Saffron locked while signing in.
+  Only a window that warned about trusting a new portal can add one to Settings, so a sign-in for an already trusted portal cannot put it back after removal.
   Above the buttons, the window explains that signing in opens the account where cosigners set up shared wallets and review payments.
   For a portal Saffron does not yet trust, the title is **Sign in to a new portal** and the window warns that signing in trusts it.
   Settings change one at a time, each over what the change before it wrote (`changeSettings`), so taking a portal off the list as another setting changes leaves it off.
@@ -2779,7 +2781,7 @@ How the snapshot works:
 - Locking removes the static set of non-surviving keys (`clearedOnLockKeys` in `shared/storage-keys.ts`) directly from session storage without reading kept snapshots, leaving snapshots, the Wallets list's totals, `siteDocuments` and `pendingAccountEvent` (section 5, Unlocked state).
   A page requests a snapshot from session storage only after `app.state`, an unlock or a wallet switch answers unlocked, and discards any in-flight read as soon as it observes a lock.
   Resetting Saffron clears both storage areas, once the writes under way have landed: a sync's state, then its snapshot, then its wallet's total, then a change to the settings (`resetVault` in `background/services/vault-reset.ts`), so none lands after the clear and leaves an erased wallet's balances behind, or Saffron's trusted portals and servers for the next vault to take.
-  Known low: a setting changed after the reset has waited for those, as by a portal sign-in approved just before it (section 5, Unlocked state), is written after the clear, over the built-in settings, so the next vault finds that portal trusted.
+  Known low: a setting changed after the reset has waited for settings writes can still land after the clear.
   The lock that ends a reset records the toolbar's state again (`shownLockState`, section 5), which says nothing of a wallet.
 - The popup marks its first paint once it has drawn a screen (`saffron:first-render`, made by `PopupApp`).
   A popup that opens again on a draft shows nothing until that screen's code has loaded, so it marks the paint that draws the screen, not the empty one before it (`loadingScreens` in `ui/components/lazy-screen.tsx` counts the screens still loading).

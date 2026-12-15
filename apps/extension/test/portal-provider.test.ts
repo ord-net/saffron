@@ -387,6 +387,57 @@ describe('signInToPortal', () => {
     ])
   })
 
+  it('shares only the wallets shown at sign-in', async () => {
+    const answer = call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin)
+    const requestId = await waitingRequest()
+
+    await approvalView(requestId)
+    await addMiniscriptWallet({
+      parentWalletId: walletId,
+      name: 'Added later',
+      text: await miniscriptWalletText(10),
+    })
+
+    await expect(approve(requestId, { walletId })).rejects.toThrow('wallets changed')
+    expect(await trustedPortals()).not.toContain(origin)
+    await rejectApproval(requestId)
+    await failureOf(answer)
+  })
+
+  it('cannot restore trust removed after the window showed a trusted portal', async () => {
+    await trustPortal(origin)
+
+    const answer = call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin)
+    const requestId = await waitingRequest()
+
+    expect(await approvalView(requestId)).toMatchObject({ trusted: true })
+    await forgetPortal(origin)
+    await expect(approve(requestId, { walletId })).rejects.toThrow(untrustedPortalMessage)
+    expect(await trustedPortals()).not.toContain(origin)
+    await rejectApproval(requestId)
+    await failureOf(answer)
+  })
+
+  it('grants no trust when a lock interrupts a new sign-in', async () => {
+    const answer = call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin)
+    const requestId = await waitingRequest()
+
+    await approvalView(requestId)
+    const signing = await import('../src/background/services/portal-signing')
+    const sign = signing.signInToPortal
+    vi.spyOn(signing, 'signInToPortal').mockImplementationOnce(async (...args) => {
+      const signed = await sign(...args)
+
+      await lock()
+      return signed
+    })
+
+    await expect(approve(requestId, { walletId })).rejects.toThrow(LockedError)
+    expect(await trustedPortals()).not.toContain(origin)
+    await rejectApproval(requestId)
+    await failureOf(answer)
+  })
+
   it('refuses a sign-in that expired while its window was open', async () => {
     const answer = call('signInToPortal', { challenge: challenge(Date.now() - 299_500) }, portalUrl)
     const requestId = await waitingRequest()
