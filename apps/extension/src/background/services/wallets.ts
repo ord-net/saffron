@@ -41,7 +41,7 @@ import { forgetLastReads } from './address-history'
 import { chainClients } from './chain-clients'
 import { deviceAccountKeys, storedAccountKeys } from './ledger-keys'
 import { withSeed } from './seed-access'
-import { LockedError, watchForLock } from './session'
+import { LockedError, requireSameSession, watchForLock } from './session'
 import { forgetWalletTotals } from './wallet-totals'
 
 export type MnemonicImport = { name: string; mnemonic: string; passphrase: string }
@@ -130,6 +130,7 @@ export async function ensureSeedFingerprints(state: WalletState): Promise<Wallet
 export async function addMnemonicWallet(options: MnemonicImport): Promise<WalletSummary> {
   if (!isValidMnemonic(options.mnemonic)) throw new Error('This recovery phrase is not valid')
 
+  const lockedSince = watchForLock()
   const mnemonic = normalizeMnemonic(options.mnemonic)
   const seed = await mnemonicToSeed(mnemonic, options.passphrase)
   const { mainnet, regtest } = networks
@@ -162,13 +163,17 @@ export async function addMnemonicWallet(options: MnemonicImport): Promise<Wallet
     accounts,
   }
 
-  await saveWalletSecret(record.id, {
-    kind: 'mnemonic',
-    mnemonic,
-    passphrase: options.passphrase,
-  })
+  await saveWalletSecret(
+    record.id,
+    {
+      kind: 'mnemonic',
+      mnemonic,
+      passphrase: options.passphrase,
+    },
+    lockedSince,
+  )
 
-  return addRecord(record)
+  return addRecord(record, lockedSince)
 }
 
 export async function addPrivateKeyWallet(options: PrivateKeyImport): Promise<WalletSummary> {
@@ -181,7 +186,7 @@ export async function addPrivateKeyWallet(options: PrivateKeyImport): Promise<Wa
 
     // The script type is read from the network, which leaves time for a reset and another vault's
     // unlock: the key was given to the vault that was open.
-    if (lockedSince()) throw new LockedError()
+    requireSameSession(lockedSince)
 
     const state = await loadWalletState()
     const duplicate = state.wallets.find(
@@ -201,12 +206,16 @@ export async function addPrivateKeyWallet(options: PrivateKeyImport): Promise<Wa
       scriptType,
     }
 
-    await saveWalletSecret(record.id, {
-      kind: 'private-key',
-      privateKeyHex: hex.encode(imported.privateKey),
-    })
+    await saveWalletSecret(
+      record.id,
+      {
+        kind: 'private-key',
+        privateKeyHex: hex.encode(imported.privateKey),
+      },
+      lockedSince,
+    )
 
-    return addRecord(record)
+    return addRecord(record, lockedSince)
   } finally {
     imported.privateKey.fill(0)
   }
@@ -222,6 +231,7 @@ export async function addLedgerWallet({
 
   if (!fingerprintPattern.test(keys.fingerprint)) throw new Error('This Ledger sent no fingerprint')
 
+  const lockedSince = watchForLock()
   const accounts = storedAccountKeys(keys, network)
   const { coinType } = networks[network]
   const state = await loadWalletState()
@@ -241,14 +251,16 @@ export async function addLedgerWallet({
   }
   if (duplicate) throw new Error(`This wallet is already added as ${duplicate.name}`)
 
-  return addRecord({
+  const record: WalletRecord = {
     id: crypto.randomUUID(),
     name: walletName(name, state),
     kind: 'ledger',
     network,
     fingerprint: keys.fingerprint,
     accounts,
-  })
+  }
+
+  return addRecord(record, lockedSince)
 }
 
 export async function activeLedgerKeys(): Promise<LedgerWalletKeys> {
@@ -315,11 +327,15 @@ export async function removeWallet(walletId: string): Promise<void> {
   await forgetWalletTotals(walletId)
 }
 
-async function addRecord(record: WalletRecord): Promise<WalletSummary> {
-  await updateWalletState((state) => ({
-    state: { ...state, wallets: [...state.wallets, record], activeWalletId: record.id },
-    result: undefined,
-  }))
+async function addRecord(record: WalletRecord, lockedSince: () => boolean): Promise<WalletSummary> {
+  await updateWalletState((state) => {
+    requireSameSession(lockedSince)
+
+    return {
+      state: { ...state, wallets: [...state.wallets, record], activeWalletId: record.id },
+      result: undefined,
+    }
+  })
 
   return summarizeWallet(record)
 }

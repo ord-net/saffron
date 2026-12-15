@@ -27,6 +27,7 @@ import { checkAddressBookAddress, saveContact } from '../src/background/services
 import { appState } from '../src/background/services/app-state'
 import { confirmBackup, exportBackup } from '../src/background/services/backup'
 import { pathMissesCoinMessage } from '../src/background/services/fee-bumps'
+import * as addresses from '../src/background/services/miniscript-addresses'
 import { miniscriptDetails } from '../src/background/services/miniscript-details'
 import {
   addMiniscriptWallet,
@@ -44,6 +45,7 @@ import {
   prepareRefresh,
 } from '../src/background/services/send'
 import { notRefreshPathMessage } from '../src/background/services/send-plans'
+import { LockedError, lock, unlock } from '../src/background/services/session'
 import { spendOptions } from '../src/background/services/spend-options'
 import { choosePathMessage, notSoloMessage } from '../src/background/services/spend-paths'
 import { applyLockToSnapshot, syncActiveWallet } from '../src/background/services/sync'
@@ -64,7 +66,13 @@ import { localKeys, sessionKeys } from '../src/shared/storage-keys'
 import type { WalletSnapshot } from '../src/shared/wallet-types'
 import { acceptedBroadcast, externalAddress, type FakeChain, medianTimeAt } from './fake-chain'
 import { type BackupDetails, sealedBackup } from './sealed-backups'
-import { activeAccountState, send, startWallet, syncedAddresses } from './service-setup'
+import {
+  activeAccountState,
+  send,
+  startWallet,
+  syncedAddresses,
+  vaultPassword,
+} from './service-setup'
 
 let cosigner: string
 let secondCosigner: string
@@ -132,6 +140,32 @@ describe('miniscript keys', () => {
 })
 
 describe('adding a miniscript wallet', () => {
+  it.each(['lock', 'removal'])('stops after a %s during the address check', async (change) => {
+    const firstAddress = addresses.firstAddress
+    const check = vi.spyOn(addresses, 'firstAddress').mockImplementationOnce(async (...args) => {
+      const address = await firstAddress(...args)
+
+      if (change === 'removal') await removeWallet(parentWalletId)
+      else {
+        await lock()
+        await unlock(vaultPassword)
+      }
+
+      return address
+    })
+
+    try {
+      await expect(addRecoveryWallet()).rejects.toThrow(
+        change === 'removal' ? 'belongs to a recovery phrase wallet' : LockedError,
+      )
+      expect((await loadWalletState()).activeWalletId).toBe(
+        change === 'removal' ? null : parentWalletId,
+      )
+    } finally {
+      check.mockRestore()
+    }
+  })
+
   it('adds it under its seed, active, from the first block, and asks for a backup', async () => {
     const summary = await addRecoveryWallet()
     const record = await requireActiveWallet()

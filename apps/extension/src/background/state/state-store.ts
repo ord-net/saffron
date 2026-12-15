@@ -2,8 +2,10 @@ import { openJson, type SealedBox, sealJson } from '@saffron/vault'
 import { localKeys } from '../../shared/storage-keys'
 import type { WalletNetwork } from '../../shared/wallet-types'
 import {
+  inSessionTurn,
   LockedError,
   onLock,
+  requireSameSession,
   requireSession,
   sessionSealKey,
   type UnlockedSession,
@@ -136,7 +138,11 @@ export function updateAccountState(
   })
 }
 
-export async function saveWalletSecret(walletId: string, secret: WalletSecret): Promise<void> {
+export async function saveWalletSecret(
+  walletId: string,
+  secret: WalletSecret,
+  lockedSince: () => boolean,
+): Promise<void> {
   const session = await requireSession()
   const sealed = await sealJson(
     await sessionSealKey(session),
@@ -145,7 +151,12 @@ export async function saveWalletSecret(walletId: string, secret: WalletSecret): 
     secret,
   )
 
-  await writeStorage('local', localKeys.walletSecret(walletId), sealed)
+  // A reset waits for a write already under way, but needn't wait for the sealing.
+  await inSessionTurn(() => {
+    requireSameSession(lockedSince)
+
+    return writeStorage('local', localKeys.walletSecret(walletId), sealed)
+  })
 }
 
 export async function loadWalletSecret(walletId: string): Promise<WalletSecret> {

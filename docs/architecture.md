@@ -401,10 +401,10 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   That history cache stays in memory and session storage.
   Locking removes everything there except the kept snapshots (section 13), the Wallets list's totals and the site documents (section 4): the popup's memory, paused sites and the addresses' last reads go with it.
   A send under review whose plan was still being stored when Saffron locked is removed again, secrets and all, and fails as locked, as a read of the wallet state or of a wallet's key that a lock crosses does (`watchForLock`).
-  A private key whose script type was still being read from the network when Saffron locked fails as locked too, so one given to a vault that was reset meanwhile is added to no vault opened since (`addPrivateKeyWallet`).
+  Wallet imports check for a lock before writing a secret or adding a record, so an import started before a reset never adds a wallet to a new vault.
+  A secret write already under way finishes before the lock (`saveWalletSecret` in `background/state/state-store.ts`).
   A change to the unlock methods under way when Saffron locks either finishes before the lock or fails as locked, so a reset never gets the vault written back behind it.
   Known low: a request approved before a lock, whose key was read before it, still answers after it, as a signature or a portal sign-in does.
-  Known low: a reset while a key is being added can leave that key's sealed copy behind the clear, which no later vault opens.
   Known low: a wallet's key and its record are two writes, so one that fails leaves a sealed key with no wallet beside it, after an import or a removal.
 - Each signing operation decrypts one key, signs, and wipes it from memory.
   No seed stays in the service worker's memory between calls.
@@ -1370,6 +1370,7 @@ Built in milestones 3, 4 and 6:
   Each task has its own page, with **Back** returning to the list.
   A key, search result, review or error that arrives after leaving its task or phrase stays off the next page, even if the user opens the same task again.
 - **Import.** Paste a descriptor, or a Saffron backup file's text to restore one; Saffron opens the backup with its seeds' keys (`openWithSeeds`: each seed's first ten BIP87 accounts and the BIP87 accounts the file names, on the network the build runs).
+  Adding a miniscript wallet checks that its parent seed is still there in the same update that adds the wallet and advances the seed's account counter.
   Any other text, a policy like `or(pk(A),and(pk(B),older(10)))` or a descriptor that doesn't start with `tr(` or `wsh(`, is refused with a message that points to the signing portal, where policies become wallets (`startsAsDescriptor` in `packages/miniscript`, which the portal's setup text uses too).
   Saffron refuses a wallet that:
   - has none of the seed's keys (it would be watch-only);
@@ -1534,7 +1535,7 @@ Built in milestones 3, 4 and 6:
     A broadcast of this transaction, or of one the window said it replaces, doesn't count.
     It signs the engine's digests with the seed's keys on the path and returns the signatures that `collectSignatures` verifies.
 - **Known lows.**
-  - Two imports running at once can both pass the duplicate check, and one whose seed is removed meanwhile is added with no seed to sign with.
+  - Two imports running at once can both pass the duplicate check.
     The account counter still ends past both (`addMiniscriptWallet`).
   - A seed key written with another fingerprint isn't seen as local, so the counter can later offer it again.
   - With nothing used yet, Saffron can issue payment index 19, receive index 20, which a cosigner wallet scanning receive 0 to 19 with a gap of 20 won't find until an earlier address is used.
