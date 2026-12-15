@@ -3,5 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": [".", "../src/protocol.ts", "../vitest.config.ts"]
+  "include": [".", "../src/protocol.ts", "../vitest.config.ts"],
+  "exclude": ["expiry-worker.ts"]
 }

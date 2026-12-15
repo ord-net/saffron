@@ -2158,7 +2158,8 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   Known low: the relay can't tell a token from the one a wallet's secret gives, so whoever knows the ID of a wallet nobody has joined, which only its secret gives, can claim it with another token and keep the link's holders out; a wallet is joined as it is created, and one a relay lost is set up again at a new link.
   Each joined socket keeps its account and the hash of its session in its attachment.
   Before accepting a post or delivering it, the relay checks each distinct joined session with its account and closes sockets whose sessions expired or ended.
-  Joins and posts run in order so each new member receives a concurrent post once, either in the history or live.
+  If a session check fails to answer, the relay tells the sender that it didn't save the post and closes the sender's socket.
+  Joins, posts and expiry run in order so each new member receives a concurrent post once, either in the history or live, and expiry can't delete the claim during a post.
   A wallet with a message is kept for good.
   A connection to a wallet with none sets an alarm `EMPTY_WALLET_SECONDS` (1 day) ahead unless one is set, and the first post clears it; when it fires on a wallet still empty, the object closes its sockets with `This link expired` and deletes its claim, so a wallet nobody posts in goes.
   The account API answers at the same origin over HTTP, with CORS for `PORTAL_ORIGIN` alone: `POST /accounts/<account>/sessions` signs in (`{text, signature}`, answered with `{session, expiresAt}`), `DELETE` there signs out, and `GET` and `PUT /accounts/<account>/wallets` read and write the sealed list (`{version, body}`; a `PUT` over a stale version gets 409 with the current list), each with `Authorization: Bearer <session>`.

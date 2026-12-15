@@ -52,10 +52,25 @@ export class WalletEvents extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
 
-  // A join during a post's session checks must get the post either in its replay or live.
-  // Take joins and posts in order so the checks can't leave a gap or reorder two posts.
   override webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    const handled = this.handling.then(() => this.handleMessage(socket, data))
+    return this.inOrder(() => this.handleMessage(socket, data))
+  }
+
+  override alarm(): Promise<void> {
+    return this.inOrder(async () => {
+      if (!this.isEmpty()) return
+
+      for (const socket of this.ctx.getWebSockets()) closeSocket(socket, 1000, 'This link expired')
+
+      await this.ctx.storage.deleteAll()
+      this.createTables()
+    })
+  }
+
+  // During a post's session checks, a join mustn't miss the post and expiry mustn't
+  // delete the claim. Run joins, posts and expiry in the order they arrived.
+  private inOrder(handle: () => Promise<void>): Promise<void> {
+    const handled = this.handling.then(handle)
 
     this.handling = handled.catch(() => undefined)
 
@@ -73,16 +88,6 @@ export class WalletEvents extends DurableObject<Env> {
     if (author === null) return refuse(socket, 'Join before posting')
 
     return this.post(socket, author, message.body)
-  }
-
-  // Only an empty wallet goes: one with a message is kept, even if an alarm fires on it.
-  override async alarm(): Promise<void> {
-    if (!this.isEmpty()) return
-
-    for (const socket of this.ctx.getWebSockets()) socket.close(1000, 'This link expired')
-
-    await this.ctx.storage.deleteAll()
-    this.createTables()
   }
 
   private async join(socket: WebSocket, { token, after, account, session }: Join): Promise<void> {
@@ -176,7 +181,17 @@ export class WalletEvents extends DurableObject<Env> {
   }
 
   private async post(socket: WebSocket, author: string, body: string): Promise<void> {
-    const peers = await this.currentPeers(socket)
+    let peers: Set<WebSocket>
+
+    try {
+      peers = await this.currentPeers(socket)
+    } catch {
+      return refuse(
+        socket,
+        'The relay could not check wallet sessions. Your message was not saved.',
+        1011,
+      )
+    }
 
     if (!peers.has(socket)) return
 
@@ -238,9 +253,15 @@ function send(socket: WebSocket, message: ServerMessage): void {
   socket.send(JSON.stringify(message))
 }
 
-function refuse(socket: WebSocket, message: string): void {
+function closeSocket(socket: WebSocket, code: number, message: string): void {
+  // A post already waiting in the queue mustn't outlive a refusal or an expired claim.
+  socket.serializeAttachment({ author: null } satisfies Attachment)
+  socket.close(code, message)
+}
+
+function refuse(socket: WebSocket, message: string, code = 1008): void {
   if (socket.readyState !== WebSocket.OPEN) return
 
   send(socket, { type: 'error', message })
-  socket.close(1008, message)
+  closeSocket(socket, code, message)
 }
