@@ -40,6 +40,8 @@ import {
 } from '../src/background/services/portal-signing'
 import { LockedError, lock, unlock } from '../src/background/services/session'
 import { loadSettings, setCollections } from '../src/background/services/settings'
+import { askSiteAgain } from '../src/background/services/site-window'
+import { StaleReviewError } from '../src/background/services/stale-review'
 import {
   defaultPortal,
   forgetPortal,
@@ -63,6 +65,7 @@ import {
   failureOf,
   openWindows,
   origin,
+  rejectedInSaffron,
   stopWatching,
   waitingRequest,
   watchApprovalWindows,
@@ -404,18 +407,22 @@ describe('signInToPortal', () => {
     await failureOf(answer)
   })
 
-  it('cannot restore trust removed after the window showed a trusted portal', async () => {
+  it('asks for a fresh sign-in if the portal was removed after review', async () => {
     await trustPortal(origin)
 
-    const answer = call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin)
+    const answer = failureOf(
+      call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin),
+    )
     const requestId = await waitingRequest()
 
     expect(await approvalView(requestId)).toMatchObject({ trusted: true })
     await forgetPortal(origin)
-    await expect(approve(requestId, { walletId })).rejects.toThrow(untrustedPortalMessage)
+    const approval = approve(requestId, { walletId })
+    await expect(approval).rejects.toThrow(StaleReviewError)
+    await expect(approval).rejects.toThrow(askSiteAgain)
     expect(await trustedPortals()).not.toContain(origin)
     await rejectApproval(requestId)
-    await failureOf(answer)
+    expect(await answer).toEqual(rejectedInSaffron)
   })
 
   it('grants no trust when a lock interrupts a new sign-in', async () => {

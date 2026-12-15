@@ -12,7 +12,7 @@ import {
 import { inSessionTurn, requireSameSession, watchForLock } from '../services/session'
 import { siteWindow } from '../services/site-window'
 import { staleError } from '../services/stale-review'
-import { trustPortal } from '../services/trusted-portals'
+import { isTrustedPortal, trustPortal } from '../services/trusted-portals'
 import { requestApproval } from './approvals'
 import {
   requestedNetwork,
@@ -68,8 +68,10 @@ export const portalHandlers: Record<keyof PortalRequests, ProviderHandler> = {
           // Only a window that warned about trusting a new portal can add it to Settings.
           return inSessionTurn(async () => {
             requireSameSession(lockedSince)
-            if (trusted) await requireTrustedPortal(origin)
-            else await trustPortal(origin)
+            if (!trusted) await trustPortal(origin)
+            else if (!(await isTrustedPortal(origin))) {
+              throw staleError('This portal is no longer trusted.', siteWindow)
+            }
 
             return signedIn
           })
