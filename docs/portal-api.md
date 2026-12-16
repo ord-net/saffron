@@ -55,6 +55,7 @@ Settings → **Portals** lists them, picks the default one, and removes one (Saf
 
 - `signMiniscriptTransaction({ network, transaction, path })` takes an unsigned transaction as hex (at most 200,000 characters) and a spend path as the engine describes it (signers, timelocks, hash locks, branch), and resolves to `{ signatures }`: raw signatures, `{ input, key, signature }`, with `key` the key's position in the wallet and `signature` as the witness carries it.
   A transaction that doesn't parse or a path that isn't in the engine's path shape answers `-32602` before any window opens.
+  A path can name at most 20 signer groups, 20 keys across them and 1,000 hash locks.
   Saffron takes nothing else from the page: it finds the wallet with that path holding the first coin, reads its coins itself and checks the transaction against them (architecture, section 9, Signing for the portal).
   A problem shows in the window with Approve off.
   Closing it answers a trusted portal `-32602` with the problem, except for local address book refusals, which return the standard `4001` rejection.

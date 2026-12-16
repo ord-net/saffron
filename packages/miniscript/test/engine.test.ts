@@ -3,7 +3,7 @@ import { absoluteTimeThreshold, relativeTimeFlag } from '@saffron/core'
 import { hex } from '@scure/base'
 import { HDKey } from '@scure/bip32'
 import { Transaction } from '@scure/btc-signer'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   analyzeWallet,
   checkSecrets,
@@ -437,6 +437,37 @@ describe('collectSignatures', () => {
 })
 
 describe('spend path shape', () => {
+  it('accepts every wallet key on one path but refuses an extra key in another group', () => {
+    const keys = Array.from(
+      { length: maximumWalletKeys },
+      (_, index) => testKey(index + 1).expression,
+    )
+    const wallet = compileWallet({
+      text: `multi_a(1,${keys.map((_, index) => `@${index}`).join(',')})`,
+      keys,
+      context: 'tr',
+      network: 'regtest',
+    })
+    const path = pathWhere(wallet, (candidate) => candidate.branch.kind === 'leaf')
+
+    expect(parseSpendPath(path)).toEqual(path)
+    expect(
+      parseSpendPath({ ...path, signers: [...path.signers, { threshold: 1, keys: [0] }] }),
+    ).toBeNull()
+  })
+
+  it('refuses oversized spend path lists without reading their entries', () => {
+    const [path] = recoveryWallet().paths
+    const read = vi.fn()
+    const unread = (length: number) => Object.defineProperty(new Array(length), 0, { get: read })
+    const group = { threshold: 1, keys: unread(maximumWalletKeys + 1) }
+
+    expect(parseSpendPath({ ...path, signers: unread(maximumWalletKeys + 1) })).toBeNull()
+    expect(parseSpendPath({ ...path, signers: [group] })).toBeNull()
+    expect(parseSpendPath({ ...path, hashes: unread(1_001) })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('reads back every path the engine lists, and nothing deeper', () => {
     const hashLock = compileWallet({
       text: `or(pk(@0),and(pk(@1),sha256(${'ab'.repeat(32)})))`,
