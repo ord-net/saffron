@@ -33,7 +33,7 @@ export type Approval<Result> = {
   viewHint?: () => ApprovalViewHint | undefined // read after check() for loading-shell shape/badge
   check?: () => Promise<void> // runs once the site holds its slot, and keeps it, before a window opens
   view: () => Promise<ApprovalView>
-  perform: (choice: ApprovalChoice) => Promise<Result>
+  perform: (choice: ApprovalChoice, requireServers: () => void) => Promise<Result>
 }
 
 type Outcome = { result: unknown } | { failure: ProviderFailure }
@@ -292,15 +292,19 @@ export async function approve(requestId: string, choice: ApprovalChoice): Promis
     throw new Error('Saffron is still loading this request')
   }
   if (entry.problem) throw new Error(entry.problem)
-  if (entry.reviewedServers !== null && entry.reviewedServers !== endpointGeneration()) {
+
+  const { reviewedServers } = entry
+  const requireServers = () => {
+    if (reviewedServers === null || reviewedServers === endpointGeneration()) return
     if (entry.mayHaveGoneOut) throw new Error(entry.mayHaveGoneOut.message)
     throw staleError('The chain servers changed.', siteWindow)
   }
 
+  requireServers()
   entry.performing = true
   entry.actionProblem = null
 
-  const performing = entry.approval.perform(choice)
+  const performing = entry.approval.perform(choice, requireServers)
 
   entry.loads = performing.catch(() => undefined)
 

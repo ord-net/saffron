@@ -128,12 +128,10 @@ async function sendFor(
           problem: null,
         }
       },
-      perform: async ({
-        recipientChecked = false,
-        ledger = null,
-        pathIndex = null,
-        preimages = [],
-      }) => {
+      perform: async (
+        { recipientChecked = false, ledger = null, pathIndex = null, preimages = [] },
+        requireServers,
+      ) => {
         if (!shown) throw switchedError()
 
         const send = shown.sends.find(({ pending }) => pending.pathIndex === pathIndex)
@@ -147,7 +145,7 @@ async function sendFor(
         await requireActiveSite(shown.walletId, shown.network, origin)
 
         try {
-          return await sendForSite(origin, send, options, lockedSince)
+          return await sendForSite(origin, send, options, lockedSince, requireServers)
         } catch (error) {
           if (error instanceof UnknownBroadcastError) {
             unanswered ??= { send, message: error.message }

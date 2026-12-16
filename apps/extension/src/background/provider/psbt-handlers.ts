@@ -150,7 +150,7 @@ export async function signPsbtsForSite(
         shown = { view, reviewed }
         return view
       },
-      perform: async ({ ledger }) => {
+      perform: async ({ ledger }, requireServers) => {
         if (!shown) throw switchedError()
 
         const lockedSince = watchForLock()
@@ -161,6 +161,7 @@ export async function signPsbtsForSite(
         const signed = await signReviewedPsbts(record, network, reviewed, ledger, lockedSince)
         await requireActiveSite(record.id, network, origin)
         requireSameSession(lockedSince)
+        requireServers()
         const answers: SignedForSite[] = []
 
         for (const [position, psbt] of signed.entries()) {
@@ -172,10 +173,15 @@ export async function signPsbtsForSite(
           }
 
           const review = await reviewBroadcast(record, network, finalTransactionOf(psbt), false)
-          answers.push({
-            psbt: text,
-            txid: await broadcastForSite(origin, record.id, network, review, lockedSince),
-          })
+          const txid = await broadcastForSite(
+            origin,
+            walletId,
+            network,
+            review,
+            lockedSince,
+            requireServers,
+          )
+          answers.push({ psbt: text, txid })
         }
 
         return answers
@@ -211,7 +217,7 @@ async function pushForSite(
         shown = { view, review }
         return view
       },
-      perform: async () => {
+      perform: async (_, requireServers) => {
         if (!shown) throw switchedError()
 
         const lockedSince = watchForLock()
@@ -225,7 +231,7 @@ async function pushForSite(
             throw staleError('The broadcast review changed while this window was open.', siteWindow)
           }
         }
-        return broadcastForSite(origin, walletId, network, review, lockedSince)
+        return broadcastForSite(origin, walletId, network, review, lockedSince, requireServers)
       },
     },
     requesterGone,

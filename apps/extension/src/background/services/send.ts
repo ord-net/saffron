@@ -198,8 +198,12 @@ export async function confirmSend(
   signatures: readonly InputSignature[] | null = null,
 ): Promise<{ txid: string }> {
   const lockedSince = watchForLock()
+  const servers = endpointGeneration()
+  const requireServers = () => {
+    if (servers !== endpointGeneration()) throw staleError(expiredMessage, popupReview)
+  }
   const { pending, record } = await confirmablePlan(planId, recipientChecked)
-  const txid = await confirmPlan(record, pending, signatures, lockedSince).catch(
+  const txid = await confirmPlan(record, pending, signatures, lockedSince, requireServers).catch(
     async (error: unknown) => {
       if (error instanceof UnknownBroadcastError) {
         const unanswered: UnansweredPlan = { planId, message: error.message }
@@ -207,7 +211,7 @@ export async function confirmSend(
         await Promise.allSettled([writeSession(sessionKeys.unansweredPlan, unanswered)])
       }
 
-      throw error
+      return refusePlan(planId, error)
     },
   )
 
@@ -225,9 +229,11 @@ export async function confirmPlan(
   pending: PendingPlan,
   signatures: readonly InputSignature[] | null,
   lockedSince: () => boolean,
+  requireServers: () => void,
   origin?: string,
 ): Promise<string> {
   requireSameSession(lockedSince)
+  requireServers()
   const requireGrant =
     origin === undefined
       ? undefined
@@ -245,15 +251,14 @@ export async function confirmPlan(
   else if ((await requireActiveWallet()).id !== record.id)
     throw staleError('The active wallet changed.', popupReview)
   requireSameSession(lockedSince)
+  requireServers()
   await broadcastTransaction(esplora, signed, checkActivityFirst)
   await recordSpends(pending, signed.txid)
 
   return signed.txid
 }
 
-// The popup's plan, once confirmableWallet finds it current. One whose broadcast got no answer is
-// most likely stale because it went out, and reviewing it again, as a stale refusal says to, would
-// then pay twice: so its refusal says again that it may have gone out, and where to look.
+// The popup's plan, once confirmableWallet finds it current.
 async function confirmablePlan(
   planId: string,
   recipientChecked: boolean,
@@ -265,12 +270,18 @@ async function confirmablePlan(
 
     return { pending, record: await confirmableWallet(pending, recipientChecked, popupReview) }
   } catch (error) {
-    if (!(error instanceof StaleReviewError)) throw error
-
-    const unanswered = await readStorage<UnansweredPlan>('session', sessionKeys.unansweredPlan)
-
-    throw unanswered?.planId === planId ? new UnknownBroadcastError(unanswered.message) : error
+    return refusePlan(planId, error)
   }
+}
+
+// A stale plan whose broadcast went unanswered may have gone out. Asking the user to review
+// it again could pay twice, even when it went stale during confirmation.
+async function refusePlan(planId: string, error: unknown): Promise<never> {
+  if (!(error instanceof StaleReviewError)) throw error
+
+  const unanswered = await readStorage<UnansweredPlan>('session', sessionKeys.unansweredPlan)
+
+  throw unanswered?.planId === planId ? new UnknownBroadcastError(unanswered.message) : error
 }
 
 // A reviewed plan signs only while it is fresh, for the active wallet it was built for, with no

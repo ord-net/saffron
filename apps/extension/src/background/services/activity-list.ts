@@ -38,7 +38,7 @@ type OlderPages = {
   ended: boolean
 }
 
-const olderPages = new WeakMap<readonly EsploraTransaction[], OlderPages>()
+let olderPages = new WeakMap<readonly EsploraTransaction[], OlderPages>()
 
 export const repeatedHistoryMessage =
   "The Esplora server listed a transaction twice in an address's history."
@@ -56,6 +56,7 @@ onEndpointsChanged(forgetListedReads)
 
 function forgetListedReads(): void {
   lastListed = []
+  olderPages = new WeakMap()
 }
 
 // The wallet's newest `count` transactions, read as far back as that takes: Activity's first page
@@ -104,7 +105,7 @@ async function readActivity(count: number, walletId: string): Promise<ActivityLi
     }
 
     await mapWithConcurrency(behind, requestConcurrency, ({ history, read }) =>
-      readOlderPage(sync.network, history, read),
+      readOlderPage(sync.network, history, read, requireCurrent),
     )
     requireCurrent()
   }
@@ -181,10 +182,12 @@ async function readOlderPage(
   network: WalletNetwork,
   history: AddressHistory,
   read: LoadedHistory,
+  requireCurrent: () => void,
 ): Promise<void> {
   const older = olderPages.get(history.transactions)
   const last = older ? older.last : (lastInBlock(history)?.txid ?? null)
   const page = await readChainPage(network, history.walletAddress.address, last)
+  requireCurrent()
   const listed = new Map(read.transactions.map((transaction) => [transaction.txid, transaction]))
   const sinceInBlocks = new Set(older?.sinceInBlocks)
   const transactions = [...(older?.transactions ?? [])]

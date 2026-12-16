@@ -755,6 +755,7 @@ interface OrdClient {      // ord server, Accept: application/json
     If the wallet locked or another save started during the check, the settings write refuses the old choice.
     Changing either server drops the snapshot, the last sync, older pages of **Activity** and the popup's pending send.
     A site's transaction review remembers which servers it started with (`endpointGeneration`), so a change even while the window loads prevents approval.
+    Both the popup and a site's window check again immediately before broadcasting, after the spend and wallet checks.
     If a broadcast went unanswered, the warning that it may have gone out still takes precedence.
     The addresses' last reads stay: each cache names its Esplora, so a read of another server never uses them (**Address history** above).
     Known low: the address indexes a sync found used stay, since dropping them could hand an address out twice, so they rest on the old server's word: one that called far indexes used leaves Receive and change that far along, past where a restore from the seed looks.
@@ -903,7 +904,8 @@ interface OrdClient {      // ord server, Accept: application/json
     An address is read whole once its reads list as many confirmed transactions as its stats count, or a page comes back with fewer than 5.
     A page that lists a transaction the reads already list in a block, one an earlier page listed, or one twice itself is refused (**The Esplora server listed a transaction twice in an address's history.**), and so is a history that ends with fewer transactions in blocks than the address's stats count there (**The Esplora server listed fewer transactions of an address than it counts there.**): that address's pages start over at the next click.
     The count is of the ones the sync's read lists in a block and each one the pages listed, so one the read lists as unconfirmed counts once a page lists it in a block, as for the moment after a block when electrs holds it as both (`endsShort`).
-    The pages are kept in the service worker's memory with the sync's read they go on from (`olderPages`), so the next **Load more** reads only what is new to it, and a lock or a service worker Chrome stopped drops them.
+    The pages are kept in the service worker's memory with the sync's read they go on from (`olderPages`), so the next **Load more** reads only what is new to it.
+    A lock, a change of either server or Chrome stopping the service worker drops them, even if the next sync reuses the address's read.
     A sync that reuses its last read of the address keeps them, and so does one that reads the address again, as every sync does while one of its transactions waits, when the new read ends at the same transaction in a block and the pages left out no transaction the earlier read listed as unconfirmed (`takeOverOlderPages`).
     A read that ends elsewhere, as after another transaction arrived, starts them over, and so does one that lists none in a block, whose pages were read from the chain's newest.
     One list is read at a time, for the wallet that was active when it was asked: a list whose turn comes after a switch to another wallet is refused (**Saffron switched wallets. Try again.**).
@@ -1035,7 +1037,7 @@ interface OrdClient {      // ord server, Accept: application/json
   So once a send's broadcast got no answer, no refusal of confirming it again says to build it again.
   Confirming again may find it stale, most likely because it went out: a sync that saw it marks its change address used.
   A stale review's refusal ends "Review it again." or "Reject this request, then ask the site again.", and every refusal that confirming or an approval's action throws and that ends so is a `StaleReviewError` (`services/stale-review.ts`): a stale plan's, a coin locked meanwhile, a wallet switched under a site's window.
-  After an unanswered broadcast it says instead, again, that it may have gone out and where to look: the popup keeps the plan's ID and those words in session storage until a lock, or until another send's broadcast goes unanswered (`unansweredPlan`, `confirmablePlan` in `services/send.ts`), and a site's window keeps them with its request (`approve` in `provider/approvals.ts`).
+  After an unanswered broadcast it says instead, again, that it may have gone out and where to look: the popup keeps the plan's ID and those words in session storage until a lock, or until another send's broadcast goes unanswered (`unansweredPlan`, `refusePlan` in `services/send.ts`), and a site's window keeps them with its request (`approve` in `provider/approvals.ts`).
   A site hears it as `-1005`, never as the user's rejection (section 11), and the portal keeps a backup's reveal key on it (**Backup on chain** in section 10).
   Saffron never retries.
 
