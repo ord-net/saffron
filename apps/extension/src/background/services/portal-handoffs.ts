@@ -198,9 +198,10 @@ export async function keepHandoffLink(
   const { walletId } = await redeem(handoff, portal, 'keep')
 
   // The wallet may have been set up on another portal meanwhile.
-  await walletForPortal(walletId, portal)
+  const wallet = await walletForPortal(walletId, portal)
+  const kept = await keepInviteLink(wallet, inviteLink, null)
 
-  return { name: await keepInviteLink(walletId, inviteLink, null) }
+  return { name: kept.name }
 }
 
 // An open handoff sets the wallet up at the portal; a draft one only carries Send's draft to a

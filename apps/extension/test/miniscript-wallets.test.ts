@@ -598,7 +598,7 @@ describe('backups', () => {
 
     await renameWalletKey(summary.id, 1, 'Lawyer')
     await keepInviteLink(
-      summary.id,
+      summary,
       `${portalUrl}/#secret12345678901234567890123456789012345678`,
       null,
     )
@@ -635,11 +635,11 @@ describe('backups', () => {
     const summary = await addRecoveryWallet()
     const inviteLink = `${portalUrl}/#secret`
 
-    await keepInviteLink(summary.id, inviteLink, ['Mine', 'Lawyer'])
+    const linked = await keepInviteLink(summary, inviteLink, ['Mine', 'Lawyer'])
 
     expect((await miniscriptDetails(summary.id)).keyNames).toEqual(['Mine', 'Lawyer'])
 
-    await keepInviteLink(summary.id, inviteLink, null)
+    await keepInviteLink(linked, inviteLink, null)
 
     expect(await requireActiveWallet()).toMatchObject({
       inviteLink,
@@ -1152,7 +1152,7 @@ describe('spending alone', () => {
 
     expect((await spendOptions())?.cosigned).toEqual([{ ...signers, ready: '50000', waiting: '0' }])
 
-    await keepInviteLink(record.id, 'http://localhost:5174/#secret', null)
+    await keepInviteLink(record, 'http://localhost:5174/#secret', null)
     expect((await spendOptions())?.cosigned[0]?.portal).toEqual({
       origin: 'http://localhost:5174',
       shared: true,

@@ -34,6 +34,7 @@ import { analyzeWithoutCaching } from './miniscript-analysis'
 import { ensureMiniscriptEngine } from './miniscript-engine'
 import { withSeed } from './seed-access'
 import { requireSameSession, watchForLock } from './session'
+import { type ReviewPlace, staleError } from './stale-review'
 import { keyNamesFromParents, seedWalletNames } from './wallet-key-names'
 import { walletName } from './wallets'
 
@@ -360,31 +361,30 @@ export async function sameWallet(
   )
 }
 
-// The portal's invite link for a wallet Saffron already has, such as one set up again from its
-// backup, replacing any it kept before, and the key names the portal gives it, if any.
+// Replace only the link the approval showed or the handoff checked. A wallet added again from
+// the same descriptor has a different ID.
 export async function keepInviteLink(
-  walletId: string,
+  expected: Pick<MiniscriptWalletRecord, 'id' | 'inviteLink'>,
   inviteLink: string,
   keyNames: string[] | null,
-): Promise<string> {
+  place?: ReviewPlace,
+): Promise<MiniscriptWalletRecord> {
   if (!isInviteLink(inviteLink)) throw new Error(notInviteLinkMessage)
 
   return updateWalletState((state) => {
-    const wallet = state.wallets.find((candidate) => candidate.id === walletId)
+    const wallet = state.wallets.find((candidate) => candidate.id === expected.id)
 
     if (wallet?.kind !== 'miniscript') throw new Error('Saffron no longer has this wallet')
+    if ((wallet.inviteLink ?? null) !== (expected.inviteLink ?? null)) {
+      const problem = "This wallet's invite link changed."
 
-    return {
-      state: {
-        ...state,
-        wallets: state.wallets.map((candidate) =>
-          candidate.id === walletId
-            ? { ...wallet, inviteLink, ...(keyNames ? { keyNames } : {}) }
-            : candidate,
-        ),
-      },
-      result: wallet.name,
+      throw place ? staleError(problem, place) : new Error(problem)
     }
+
+    wallet.inviteLink = inviteLink
+    if (keyNames) wallet.keyNames = keyNames
+
+    return { state, result: wallet }
   })
 }
 

@@ -31,7 +31,7 @@ import { requireFreshPlan, uncheckedRecipientMessage } from '../services/send'
 import { LockedError, watchForLock } from '../services/session'
 import { siteWindow } from '../services/site-window'
 import { staleError } from '../services/stale-review'
-import { needsBackup } from '../state/wallet-state'
+import { type MiniscriptWalletRecord, needsBackup } from '../state/wallet-state'
 import { keyView, transactionView, walletView } from './approval-views'
 import { RequestProblem, requestApproval } from './approvals'
 import { requestedNetwork, requireTrustedPortal, statementOf } from './portal-params'
@@ -95,6 +95,7 @@ export const miniscriptHandlers: Record<keyof MiniscriptRequests, ProviderHandle
             proof.statement,
           )
 
+          await requireTrustedPortal(origin)
           return { key: shared.key, signature }
         },
       },
@@ -106,7 +107,7 @@ export const miniscriptHandlers: Record<keyof MiniscriptRequests, ProviderHandle
     const text = walletText(params)
     const inviteLink = await inviteLinkOf(origin, params)
     let checked: { source: ImportSource; analysis: WalletAnalysis } | null = null
-    let keepsLink = false
+    let existing: MiniscriptWalletRecord | null = null
 
     return requestApproval(
       {
@@ -127,32 +128,24 @@ export const miniscriptHandlers: Record<keyof MiniscriptRequests, ProviderHandle
         },
         view: async () => {
           checked ??= await openedImport(text, network)
+          existing = inviteLink ? await sameWallet(checked.analysis, network) : null
 
-          const view = await walletView(
-            origin,
-            network,
-            checked.source,
-            checked.analysis,
-            inviteLink,
-          )
-
-          keepsLink = view.existing
-
-          return view
+          return walletView(origin, network, checked.source, checked.analysis, existing)
         },
         // Approving does what the window showed: keep the invite link, or add the wallet.
         perform: async ({ walletId: parentWalletId, backupConfirmed }) => {
           // The portal may have been removed while the window was open.
           if (inviteLink) await requireTrustedPortal(origin)
 
-          if (keepsLink && checked && inviteLink) {
-            const existing = await sameWallet(checked.analysis, network)
+          if (existing && checked && inviteLink) {
+            const kept = await keepInviteLink(
+              existing,
+              inviteLink,
+              checked.source.keyNames,
+              siteWindow,
+            )
 
-            if (!existing) throw new Error('Saffron no longer has this wallet')
-
-            const kept = await keepInviteLink(existing.id, inviteLink, checked.source.keyNames)
-
-            return { name: kept, added: false, backedUp: !needsBackup(existing) }
+            return { name: kept.name, added: false, backedUp: !needsBackup(kept) }
           }
 
           // The new wallet becomes the active one, so connected sites hear that.
@@ -173,19 +166,30 @@ export const miniscriptHandlers: Record<keyof MiniscriptRequests, ProviderHandle
     )
   },
   // No window: Saffron made the handoff when the user opened the wallet in the portal.
-  openMiniscriptWallet: async (origin, params) =>
-    openHandoff(await handoffOf(origin, params), origin),
+  openMiniscriptWallet: async (origin, params) => {
+    const opened = await openHandoff(await handoffOf(origin, params), origin)
+
+    await requireTrustedPortal(origin)
+    return opened
+  },
   proveMiniscriptHandoff: async (origin, params) => {
     const handoff = await handoffOf(origin, params)
     const { statement } = statementOf(origin, params)
+    const proof = await proveHandoff(handoff, origin, statement)
 
-    return proveHandoff(handoff, origin, statement)
+    await requireTrustedPortal(origin)
+    return proof
   },
   openMiniscriptDraft: async (origin, params) => {
     const handoff = await handoffOf(origin, params)
     const network = requestedNetwork(params)
+    const opened = await openDraftHandoff(handoff, origin, {
+      network,
+      descriptor: descriptorOf(params),
+    })
 
-    return openDraftHandoff(handoff, origin, { network, descriptor: descriptorOf(params) })
+    await requireTrustedPortal(origin)
+    return opened
   },
   keepMiniscriptInviteLink: async (origin, params) => {
     const handoff = await handoffOf(origin, params)

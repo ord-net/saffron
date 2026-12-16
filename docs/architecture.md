@@ -1462,7 +1462,7 @@ Built in milestones 3, 4 and 6:
   The portal's **Share in portal** asks for a handoff with a window instead (`setUpMiniscriptWallet`).
   A handoff lasts five minutes and works once for each step, in that order; any other use by a trusted portal spends it, and a lock drops them all.
   Each step answers a portal only for a wallet that is at that portal or at none (`walletForPortal`).
-  Known low: the last step checks that before it writes the link, so a wallet another portal set up in that moment has that portal's link replaced by the handoff's, and opens at the handoff's portal from then on (`keepHandoffLink`).
+  The last step and the approval to replace a link both check the wallet's ID and its previous link inside the write (`keepInviteLink`), so neither can overwrite a change made since the check or review.
   Every write of the handoffs that a lock lands in leaves none and fails as locked, one being made or one being redeemed, and no tab opens for a new one (`updateHandoffs`, with `watchForLock`): the write would otherwise put back what it read before the lock, with the payment a draft names.
   The details open from the info button beside the wallet's name on Home and from **Details** in Wallets' ⋯.
   While the backup is needed, Home asks for it before receiving, and that opens the details too.
@@ -1854,7 +1854,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The third has backup files (**Download backup**, **Download BSMS**) above a divider and, where available, wallet/device actions (**Save to Saffron**, **Register on Ledger**); **Continue to wallet** ends the list.
   When the keys build no wallet, as when the chain's tip can't be read, the setup says why above the list, with **Try again**, and the invite link, the keys and the policy, opened, stay in sight under it.
   Adding a key via **Use Saffron** passes the slot's member statement to `getMiniscriptKey`, sharing and proving membership in a single Saffron approval, for an account that signed in with Saffron, which is what makes Saffron trust the portal (`signedInWithSaffron`); an account that signed in another way shares the key alone and proves it after.
-  Known low: a key proof or handoff already under way when the user removes a portal can still finish.
+  Saffron checks that it still trusts the portal before returning a membership proof, a wallet backup or a payment draft, even if it trusted the portal when it started the work.
   Known low: the portal goes by how its account signed in, not by what Saffron trusts now, so an account still signed in with Saffron at a portal the user has since taken off Saffron's list (**Remove**) has **Use Saffron** refused with "Sign in with Saffron on this portal first" until it signs in again.
   The proof follows its key before the relay sends the key back, so the portal checks it against the key it just sent, and holds it until the log has that key in its slot (`proofPosting` in `events/wallet-events.ts`, `heldProofs` in `use-event-log.ts`): another member's key may reach the slot first, and a proof of the key that lost would be the account's one claim on that slot that is ever checked (**Members**).
   With another key there first the held proof is dropped, and the slot says that key reached it first.

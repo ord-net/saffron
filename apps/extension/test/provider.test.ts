@@ -506,6 +506,32 @@ describe('addMiniscriptWallet', () => {
     ).not.toHaveProperty('inviteLink', `${origin}/#secret`)
   })
 
+  it('keeps the newer invite link when an older approval is still open', async () => {
+    const descriptor = await recoveryDescriptor()
+    const wallet = await addMiniscriptWallet({ name: 'Vault', parentWalletId, text: descriptor })
+    const kept = call(
+      'addMiniscriptWallet',
+      { network: 'regtest', wallet: descriptor, inviteLink: `${portalUrl}/#first` },
+      portalUrl,
+    )
+    const requestId = await waitingRequest()
+
+    expect(await approvalView(requestId)).toMatchObject({ existing: true, movesFrom: null })
+
+    await trustPortal(origin)
+    const handoff = await newHandoff(wallet.id, origin)
+    const inviteLink = `${origin}/#second`
+
+    await call('openMiniscriptWallet', { handoff })
+    await call('keepMiniscriptInviteLink', { handoff, inviteLink })
+    await expect(approve(requestId, { walletId: parentWalletId })).rejects.toThrow(
+      'invite link changed',
+    )
+    await rejectApproval(requestId)
+    await failureOf(kept)
+    expect(await requireActiveWallet()).toMatchObject({ id: wallet.id, inviteLink })
+  })
+
   it('keeps an invite link only for the wallet the window showed, not one added again', async () => {
     const descriptor = await recoveryDescriptor()
     const wallet = await addMiniscriptWallet({ name: 'Vault', parentWalletId, text: descriptor })
@@ -518,15 +544,18 @@ describe('addMiniscriptWallet', () => {
     expect(await approvalView(await waitingRequest())).toMatchObject({ existing: true })
 
     await removeWallet(wallet.id)
+    const replacement = await addMiniscriptWallet({
+      name: 'Vault',
+      parentWalletId,
+      text: descriptor,
+    })
     await expect(approve(await waitingRequest(), { walletId: parentWalletId })).rejects.toThrow(
       'Saffron no longer has this wallet',
     )
     await rejectApproval(await waitingRequest())
     kept.catch(() => undefined)
 
-    expect(
-      (await loadWalletState()).wallets.filter((candidate) => candidate.kind === 'miniscript'),
-    ).toHaveLength(0)
+    expect(await requireActiveWallet()).toMatchObject({ id: replacement.id, inviteLink: null })
   })
 
   it('opens a backup once the window has unlocked Saffron, and shows a refusal there with the pause', async () => {
@@ -903,6 +932,49 @@ describe('opening a wallet in the portal', () => {
     expect(await failureOf(call('openMiniscriptWallet', { handoff: 'x' }, portal))).toMatchObject({
       message: untrustedPortalMessage,
     })
+  })
+
+  it('withholds a backup when the portal is removed while the file is being made', async () => {
+    await trustPortal(origin)
+    const handoff = await newHandoff(await vault(), origin)
+    const backup = await import('../src/background/services/backup')
+    const make = backup.walletBackup
+
+    vi.spyOn(backup, 'walletBackup').mockImplementationOnce(async (walletId) => {
+      const file = await make(walletId)
+
+      await forgetPortal(origin)
+      return file
+    })
+
+    await expect(call('openMiniscriptWallet', { handoff })).rejects.toThrow(untrustedPortalMessage)
+  })
+
+  it("keeps the link another portal saved between a handoff's check and write", async () => {
+    const walletId = await vault()
+
+    await trustPortal(origin)
+    const handoff = await newHandoff(walletId, portalUrl)
+    const elsewhere = await newHandoff(walletId, origin)
+
+    await call('openMiniscriptWallet', { handoff }, portalUrl)
+    await call('openMiniscriptWallet', { handoff: elsewhere })
+
+    const signing = await import('../src/background/services/portal-signing')
+    const check = signing.walletForPortal
+    const inviteLink = `${origin}/#second`
+
+    vi.spyOn(signing, 'walletForPortal').mockImplementationOnce(async (...args) => {
+      const wallet = await check(...args)
+
+      await call('keepMiniscriptInviteLink', { handoff: elsewhere, inviteLink })
+      return wallet
+    })
+
+    await expect(
+      call('keepMiniscriptInviteLink', { handoff, inviteLink: `${portalUrl}/#first` }, portalUrl),
+    ).rejects.toThrow('invite link changed')
+    expect((await openedTab(walletId)).url).toBe(inviteLink)
   })
 
   it('keeps no invite link for a wallet another portal set up meanwhile', async () => {

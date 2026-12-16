@@ -12,13 +12,13 @@ import {
   miniscriptKey,
   mnemonicWalletsByActive,
   newWalletProblem,
-  sameWallet,
 } from '../services/miniscript-wallets'
 import { noSeedMessage, portalSees } from '../services/portal-signing'
 import { keyNamesFromParents, ownWalletNames, walletKeyNames } from '../services/wallet-key-names'
 import { approvalKeys, walletReview } from '../services/wallet-review'
 import { walletName } from '../services/wallets'
 import { loadWalletState } from '../state/state-store'
+import type { MiniscriptWalletRecord } from '../state/wallet-state'
 import { siteProblemOf } from './site-problems'
 
 export async function keyView(
@@ -53,9 +53,8 @@ export async function walletView(
   network: WalletNetwork,
   source: ImportSource,
   analysis: WalletAnalysis,
-  inviteLink: string | null,
+  existing: MiniscriptWalletRecord | null,
 ): Promise<Extract<ApprovalView, { kind: 'miniscript-wallet' }>> {
-  const existing = inviteLink ? await sameWallet(analysis, network) : null
   const names = source.keyNames ?? existing?.keyNames ?? []
   const review = await walletReview(analysis, network, names)
   const base = { kind: 'miniscript-wallet' as const, origin, network, ...review }

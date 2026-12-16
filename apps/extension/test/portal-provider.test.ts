@@ -507,7 +507,7 @@ describe('proveMiniscriptKey', () => {
     expect(verifyLegacyMessage(statement, signature, publicKey)).toBe(true)
   })
 
-  it('signs nothing for a portal removed while its window was open', async () => {
+  it.each(['review', 'signing'])('gives no proof to a portal removed during %s', async (stage) => {
     const key = (await miniscriptKey(walletId)).key
 
     await trustPortal(origin)
@@ -522,10 +522,24 @@ describe('proveMiniscriptKey', () => {
     const requestId = await waitingRequest()
 
     await approvalView(requestId)
-    await forgetPortal(origin)
+    const signing = await import('../src/background/services/portal-signing')
+    const prove = signing.proveKey
+    const proof = vi.spyOn(signing, 'proveKey')
+
+    if (stage === 'review') await forgetPortal(origin)
+    else {
+      proof.mockImplementationOnce(async (...args) => {
+        const signature = await prove(...args)
+
+        await forgetPortal(origin)
+        return signature
+      })
+    }
+
     await expect(approve(requestId, { walletId })).rejects.toThrow(untrustedPortalMessage)
+    expect(proof).toHaveBeenCalledTimes(stage === 'review' ? 0 : 1)
     await rejectApproval(requestId)
-    await proving
+    expect(await proving).toEqual(rejectedInSaffron)
   })
 
   it('says when no seed holds the key, and signs nothing', async () => {
@@ -948,7 +962,7 @@ describe('bundled getMiniscriptKey proof, draft handoffs and inline backup', () 
 
       // At that portal since, as after the first payment handed over: Send said the portal would
       // get the wallet, and it has it, so the next payment goes to its invite link.
-      await keepInviteLink(wallet.id, `${portalUrl}/#secret`, null)
+      await keepInviteLink(wallet, `${portalUrl}/#secret`, null)
       await openInPortal(wallet.id, payment, atDefault)
       expect(opened).toHaveLength(2)
       expect(new URL(opened[1] ?? '').searchParams.has('draft')).toBe(true)
@@ -964,11 +978,12 @@ describe('bundled getMiniscriptKey proof, draft handoffs and inline backup', () 
   })
 
   it('refuses a spend draft once the wallet is at another portal', async () => {
+    const inviteLink = `${portalUrl}/#secret12345678901234567890123456789012345678`
     const wallet = await addMiniscriptWallet({
       name: 'Vault',
       parentWalletId: walletId,
       text: await miniscriptWalletText(10),
-      inviteLink: `${portalUrl}/#secret12345678901234567890123456789012345678`,
+      inviteLink,
     })
     const opened: string[] = []
     const createTab = vi
@@ -991,7 +1006,7 @@ describe('bundled getMiniscriptKey proof, draft handoffs and inline backup', () 
       const handoff = new URL(opened[0] ?? '').searchParams.get('draft')
 
       await keepInviteLink(
-        wallet.id,
+        { id: wallet.id, inviteLink },
         `${origin}/#secret12345678901234567890123456789012345678`,
         null,
       )
@@ -1289,7 +1304,7 @@ describe('proveMiniscriptHandoff', () => {
     const [moved, lockedHandoff] = urls.map((url) => new URL(url).searchParams.get('open') ?? '')
 
     await call('openMiniscriptWallet', { handoff: moved }, portalUrl)
-    await keepInviteLink(wallet.id, `${origin}/#secret12345678901234567890123456789012345678`, null)
+    await keepInviteLink(wallet, `${origin}/#secret12345678901234567890123456789012345678`, null)
     await expect(
       call('proveMiniscriptHandoff', { handoff: moved, statement }, portalUrl),
     ).rejects.toThrow(walletElsewhereMessage)

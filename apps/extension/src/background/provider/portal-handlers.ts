@@ -97,7 +97,10 @@ export const portalHandlers: Record<keyof PortalRequests, ProviderHandler> = {
         perform: async ({ walletId }) => {
           await requireTrustedPortal(origin)
 
-          return { signature: await proveKey(walletId, key, networks[network], statement) }
+          const signature = await proveKey(walletId, key, networks[network], statement)
+
+          await requireTrustedPortal(origin)
+          return { signature }
         },
       },
       requesterGone,
