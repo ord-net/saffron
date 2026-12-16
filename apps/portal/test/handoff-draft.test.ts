@@ -1,6 +1,12 @@
 import type { ProposalDraftHandoff, SaffronProvider } from '@saffron/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { endSession, startSession } from '../src/account/session'
+import {
+  endSession,
+  requireStillSignedIn,
+  signedInSession,
+  signInFirstMessage,
+  startSession,
+} from '../src/account/session'
 import { requireSaffron } from '../src/saffron'
 import {
   clearProposalDraft,
@@ -230,5 +236,21 @@ describe('a spend draft handed over from Saffron', () => {
     expect(proposalDraftFor(walletId)).toBeNull()
     expect(draftFieldsFor(walletId)).toBeNull()
     expect(pendingDraftHandoffFor(walletId)).toBeNull()
+  })
+
+  it('clears a draft if work finishes after expiry before the timer runs', () => {
+    startSession(saffronSession)
+    rememberProposalDraft(walletId, draft)
+    keepDraftFields(walletId, changed)
+
+    vi.useFakeTimers({ toFake: ['Date'], now: saffronSession.expiresAt })
+    try {
+      expect(() => requireStillSignedIn(saffronSession)).toThrow(signInFirstMessage)
+      expect(signedInSession).toThrow(signInFirstMessage)
+      expect(proposalDraftFor(walletId)).toBeNull()
+      expect(draftFieldsFor(walletId)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
