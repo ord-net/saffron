@@ -36,6 +36,7 @@ import {
   type PendingReveal,
   pendingReveals,
   savePendingReveal,
+  updatePendingReveal,
 } from '../src/onchain/pending-reveals'
 import { requireSaffron, saffronInBrowser } from '../src/saffron'
 import type { BuiltWallet } from '../src/setup/wallet-setup'
@@ -163,7 +164,7 @@ describe('finishing a backup on chain', () => {
   it('reveals a commit Saffron paid while the page was closed, files it, and keeps the key while no block holds the reveal', async () => {
     const pending = newPending()
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
 
     const requests = serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: paid(pending),
@@ -196,7 +197,7 @@ describe('finishing a backup on chain', () => {
       const pending = revealed(newPending())
       const txid = revealTxid(pending)
 
-      savePendingReveal(checksum, pending)
+      await savePendingReveal(checksum, pending)
 
       const requests = serve({
         [`GET http://esplora.test/tx/${txid}`]: knownTransaction(txid),
@@ -218,7 +219,7 @@ describe('finishing a backup on chain', () => {
       const txid = revealTxid(pending)
       const other = { txid: 'cd'.repeat(32), vout: 0, value: Number(pending.amount) }
 
-      savePendingReveal(checksum, pending)
+      await savePendingReveal(checksum, pending)
 
       const requests = serve({
         [`GET http://esplora.test/address/${pending.address}/utxo`]: () =>
@@ -236,7 +237,7 @@ describe('finishing a backup on chain', () => {
       const pending = revealed(newPending())
       const txid = revealTxid(pending)
 
-      savePendingReveal(checksum, pending)
+      await savePendingReveal(checksum, pending)
       serve({
         [`GET http://esplora.test/address/${pending.address}/utxo`]: noCoin,
         [`GET http://esplora.test/tx/${txid}`]: knownTransaction(txid, true),
@@ -275,7 +276,7 @@ describe('finishing a backup on chain', () => {
     it('waits for its payment again once Esplora knows neither the reveal nor the commit coin', async () => {
       const pending = revealed(newPending())
 
-      savePendingReveal(checksum, pending)
+      await savePendingReveal(checksum, pending)
 
       const requests = serve({
         [`GET http://esplora.test/address/${pending.address}/utxo`]: noCoin,
@@ -296,7 +297,7 @@ describe('finishing a backup on chain', () => {
       const replacement = { txid: 'ba'.repeat(32), vout: 0, amount: pending.amount }
       const again = backupReveal({ ...pending, network: networks.regtest }, replacement)
 
-      savePendingReveal(checksum, pending)
+      await savePendingReveal(checksum, pending)
 
       const requests = serve({
         [`GET http://esplora.test/address/${pending.address}/utxo`]: () =>
@@ -330,7 +331,7 @@ describe('finishing a backup on chain', () => {
   it('says a reveal a proxy failed may have gone out, and keeps the key', async () => {
     const pending = newPending()
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: paid(pending),
       'POST http://esplora.test/tx': () => new Response('Bad Gateway', { status: 502 }),
@@ -352,7 +353,7 @@ describe('finishing a backup on chain', () => {
     async function triedOnce(
       pending: PendingReveal,
     ): Promise<{ inscriptionId: string; txid: string }> {
-      savePendingReveal(checksum, pending)
+      await savePendingReveal(checksum, pending)
       serve({
         [`GET http://esplora.test/address/${pending.address}/utxo`]: paid(pending),
         'POST http://esplora.test/tx': failedBroadcast,
@@ -433,7 +434,7 @@ describe('finishing a backup on chain', () => {
   it("keeps the reveal key while the commit isn't paid", async () => {
     const pending = newPending()
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: noCoin,
     })
@@ -447,7 +448,7 @@ describe('finishing a backup on chain', () => {
     const { inscriptionId } = revealOf(pending)
     const coin = { vout: 1, value: Number(pending.amount), status: { confirmed: false } }
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: () =>
         Response.json([
@@ -469,8 +470,8 @@ describe('finishing a backup on chain', () => {
     const second = newPending()
     const { inscriptionId } = revealOf(second)
 
-    savePendingReveal(checksum, first)
-    savePendingReveal(checksum, second)
+    await savePendingReveal(checksum, first)
+    await savePendingReveal(checksum, second)
     serve({
       [`GET http://esplora.test/address/${first.address}/utxo`]: noCoin,
       [`GET http://esplora.test/address/${second.address}/utxo`]: paid(second),
@@ -483,6 +484,25 @@ describe('finishing a backup on chain', () => {
       first,
       { ...second, attemptedInscriptionId: inscriptionId, inscriptionId },
     ])
+  })
+
+  it('keeps both keys when another tab saves a commit between the read and write', async () => {
+    const first = newPending()
+    const second = newPending()
+    const write = localStorage.setItem.bind(localStorage)
+    let saving: Promise<void> | undefined
+    const storage = vi.spyOn(localStorage, 'setItem').mockImplementationOnce((key, value) => {
+      saving = savePendingReveal(checksum, second)
+      write(key, value)
+    })
+
+    try {
+      await savePendingReveal(checksum, first)
+      await saving
+      expect(pendingReveals(checksum)).toEqual([first, second])
+    } finally {
+      storage.mockRestore()
+    }
   })
 
   it('reads a backup stored before a wallet kept a list, with no word of whether Saffron paid', () => {
@@ -521,12 +541,56 @@ describe('starting a backup on chain', () => {
     const wallet = builtWallet()
     const pending = newPending()
 
-    savePendingReveal(wallet.analysis.checksum, pending)
+    await savePendingReveal(wallet.analysis.checksum, pending)
 
     await expect(backUpOnChain(wallet, 'regtest', false)).rejects.toThrow(backupWaitsMessage)
     expect(saffron.sendBitcoin).not.toHaveBeenCalled()
     expect(pendingReveals(wallet.analysis.checksum)).toEqual([pending])
   })
+
+  it.each([false, true])(
+    "keeps another tab's progress when payment answers late (confirmed: %s)",
+    async (confirmed) => {
+      const wallet = builtWallet()
+      const { checksum } = wallet.analysis
+      let expected: PendingReveal | undefined
+
+      saffron.sendBitcoin.mockImplementationOnce(async () => {
+        const [pending] = pendingReveals(checksum)
+
+        if (!pending) throw new Error('Missing commit')
+
+        expected = revealed(pending)
+        const txid = backupInscriptionTxid(expected.inscriptionId ?? '') ?? ''
+
+        serve({
+          [`GET http://esplora.test/address/${pending.address}/utxo`]: paid(pending),
+          'POST http://esplora.test/tx': acceptedBroadcast,
+          'POST http://relay.test/backups/regtest': taken,
+        })
+        await finishBackup(checksum, 'regtest', 0)
+
+        // The commit coin is spent. Only the stored reveal ID can find the backup now.
+        serve({
+          [`GET http://esplora.test/tx/${txid}`]: knownTransaction(txid, confirmed),
+          'POST http://relay.test/backups/regtest': taken,
+        })
+        if (confirmed) await finishBackup(checksum, 'regtest', 0)
+
+        return commitTxid
+      })
+
+      const result = backUpOnChain(wallet, 'regtest', false)
+
+      if (confirmed) {
+        await expect(result).rejects.toThrow('This backup changed in another tab')
+        expect(pendingReveals(checksum)).toEqual([])
+      } else {
+        expect(await result).toBeNull()
+        expect(pendingReveals(checksum)).toEqual([expected])
+      }
+    },
+  )
 
   // Only its key spends a commit, and the page can go away while Saffron's window is open, so the
   // key that waits is never written over: both are stored before Saffron answers.
@@ -536,7 +600,7 @@ describe('starting a backup on chain', () => {
     const pending = newPending()
     let whileAsked: PendingReveal[] = []
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     serve({
       'GET http://esplora.test/fee-estimates': () => Response.json({}),
       [`GET http://esplora.test/address/${pending.address}/utxo`]: noCoin,
@@ -559,7 +623,7 @@ describe('starting a backup on chain', () => {
     const pending = newPending()
     const { inscriptionId } = revealOf(pending)
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: paid(pending),
       'POST http://esplora.test/tx': acceptedBroadcast,
@@ -579,7 +643,7 @@ describe('starting a backup on chain', () => {
     const pending = revealed(newPending())
     const txid = backupInscriptionTxid(pending.inscriptionId ?? '') ?? ''
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: noCoin,
       [`GET http://esplora.test/tx/${txid}`]: knownTransaction(txid),
@@ -761,20 +825,25 @@ describe('looking a backup up on chain', () => {
 })
 
 describe('a backup that waits', () => {
-  it('says what this browser knows of it: asked, paid, or revealed', () => {
+  it('says what this browser knows of it: asked, paid, or revealed', async () => {
     const pending = newPending()
 
     expect(waitingBackup(checksum)).toBeNull()
 
-    savePendingReveal(checksum, pending)
+    await savePendingReveal(checksum, pending)
     expect(waitingBackup(checksum)).toEqual({ stage: 'asked' })
 
-    savePendingReveal(checksum, { ...pending, commitTxid })
+    await updatePendingReveal(checksum, pending, { commitTxid })
     expect(waitingBackup(checksum)).toEqual({ stage: 'paid', commitTxid })
 
-    savePendingReveal(checksum, { ...pending, commitTxid, inscriptionId: `${'cd'.repeat(32)}i0` })
+    const { inscriptionId } = revealOf(pending)
+
+    await updatePendingReveal(checksum, pending, {
+      attemptedInscriptionId: inscriptionId,
+      inscriptionId,
+    })
     expect(waitingBackup(checksum)).toEqual({ stage: 'revealed' })
-    expect(pendingReveals(checksum)).toHaveLength(1)
+    expect(pendingReveals(checksum)).toEqual([revealed(pending)])
   })
 })
 
@@ -835,7 +904,7 @@ describe('the Backup row', () => {
     const pending = revealed(newPending())
     const txid = backupInscriptionTxid(pending.inscriptionId ?? '') ?? ''
 
-    savePendingReveal(wallet.analysis.checksum, pending)
+    await savePendingReveal(wallet.analysis.checksum, pending)
     serve({
       [`GET http://esplora.test/address/${pending.address}/utxo`]: noCoin,
       [`GET http://esplora.test/tx/${txid}`]: knownTransaction(txid, true),
@@ -859,7 +928,7 @@ describe('the Backup row', () => {
       'POST http://relay.test/backups/regtest': taken,
     }
 
-    savePendingReveal(wallet.analysis.checksum, pending)
+    await savePendingReveal(wallet.analysis.checksum, pending)
     serve({ ...answers, [`GET http://esplora.test/tx/${txid}`]: knownTransaction(txid) })
     await showRow(wallet)
 

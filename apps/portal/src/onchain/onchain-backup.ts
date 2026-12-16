@@ -25,10 +25,10 @@ import { esploraUrl, relayOrigin } from '../config'
 import { requireSaffron } from '../saffron'
 import type { BuiltWallet } from '../setup/wallet-setup'
 import {
-  forgetPendingReveal,
   type PendingReveal,
   pendingReveals,
   savePendingReveal,
+  updatePendingReveal,
 } from './pending-reveals'
 
 export const backupWaitsMessage = 'A backup already waits here to be finished.'
@@ -117,17 +117,17 @@ export async function backUpOnChain(
     inscriptionId: null,
   }
 
-  savePendingReveal(checksum, reveal)
+  await savePendingReveal(checksum, reveal)
 
   const commitTxid = await saffron
     .sendBitcoin(address, Number(amount), { feeRate })
-    .catch((error: unknown) => {
-      if (!mayHavePaid(error)) forgetPendingReveal(checksum, address)
+    .catch(async (error: unknown) => {
+      if (!mayHavePaid(error)) await updatePendingReveal(checksum, reveal, 'forget')
 
       throw error
     })
 
-  savePendingReveal(checksum, { ...reveal, commitTxid })
+  await updatePendingReveal(checksum, reveal, { commitTxid })
 
   return finishBackup(checksum, network, commitWaitMilliseconds)
 }
@@ -162,7 +162,7 @@ export async function finishBackup(
 
       if (!revealed.confirmed) continue
 
-      forgetPendingReveal(checksum, pending.address)
+      await updatePendingReveal(checksum, pending, 'forget')
 
       return revealed.inscriptionId
     }
@@ -204,15 +204,15 @@ async function reveal(
     { ...pending, network: networks[network] },
     { txid: coin.txid, vout: coin.vout, amount: coin.value },
   )
-  const attempted = { ...pending, attemptedInscriptionId: inscriptionId, inscriptionId: null }
+  const attempted = { attemptedInscriptionId: inscriptionId, inscriptionId: null }
 
-  savePendingReveal(checksum, attempted)
+  await updatePendingReveal(checksum, pending, attempted)
   await broadcastTransaction(
     esplora,
     { transactionHex: hex, txid: transactionIdOf(hex) },
     checkRevealFirst,
   )
-  savePendingReveal(checksum, { ...attempted, inscriptionId })
+  await updatePendingReveal(checksum, { ...pending, ...attempted }, { inscriptionId })
 
   return { inscriptionId, confirmed: false }
 }
@@ -231,7 +231,9 @@ async function revealedEarlier(
   const txid = backupInscriptionTxid(inscriptionId)
   const transaction = txid ? await esplora.transaction(txid) : null
 
-  savePendingReveal(checksum, { ...pending, inscriptionId: transaction ? inscriptionId : null })
+  await updatePendingReveal(checksum, pending, {
+    inscriptionId: transaction ? inscriptionId : null,
+  })
 
   return transaction ? { inscriptionId, confirmed: transaction.blockHeight !== null } : null
 }
