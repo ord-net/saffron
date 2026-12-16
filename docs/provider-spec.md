@@ -136,7 +136,7 @@ A method that is neither here nor in [portal-api.md](portal-api.md), such as `in
 The window refuses (`-32602`) an inscription Send wouldn't move, and one whose coin the user locked, which only the user's own **Send** moves.
 
 **A broadcast that may have gone out.** When the server didn't answer a broadcast, or answered with a server error, and Esplora doesn't show the transaction yet, the window says so, and approving again sends the same transaction.
-For a miniscript wallet, choosing another spend path after that warning repeats the warning and sends nothing.
+For a miniscript wallet, the window keeps the attempted spend path selected and disables the other paths after that warning.
 Once that window closes or is rejected, the site hears `-1005`, never `4001`.
 
 ### Signing messages

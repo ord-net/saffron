@@ -21,7 +21,7 @@ export function SpendPathChoices({
 }: {
   rows: SpendPathRow[]
   selected: number | null
-  onSelect: (pathIndex: number) => void
+  onSelect: ((pathIndex: number) => void) | null
   children?: ComponentChildren // more to choose from on the same track, such as cosigned paths
 }) {
   return (
@@ -31,9 +31,10 @@ export function SpendPathChoices({
           key={row.pathIndex}
           type="button"
           aria-pressed={row.pathIndex === selected}
-          onClick={() => onSelect(row.pathIndex)}
+          disabled={!onSelect && row.pathIndex !== selected}
+          onClick={() => onSelect?.(row.pathIndex)}
           class={[
-            'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-3 py-2 text-left',
+            'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-50',
             choiceClasses(row.pathIndex === selected),
           ].join(' ')}
         >

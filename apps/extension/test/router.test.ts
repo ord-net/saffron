@@ -1,3 +1,4 @@
+import { mayHaveGoneOutMessage, UnknownBroadcastError } from '@saffron/core'
 import { describe, expect, it, vi } from 'vitest'
 import { createRouter, type OperationHandlers } from '../src/background/router'
 import { LockedError } from '../src/background/services/session'
@@ -50,6 +51,24 @@ describe('background router', () => {
     )
 
     expect(result.response).toEqual({ ok: false, error: 'Saffron is locked', code: 'locked' })
+  })
+
+  it('tells the approval window when the broadcast may have gone out', async () => {
+    const router = createRouter(
+      {
+        'approval.approve': async () => {
+          throw new UnknownBroadcastError(mayHaveGoneOutMessage)
+        },
+      },
+      context,
+    )
+    const result = await dispatch(router, { ...request, operation: 'approval.approve' })
+
+    expect(result.response).toEqual({
+      ok: false,
+      error: mayHaveGoneOutMessage,
+      code: 'broadcast-unknown',
+    })
   })
 
   it('refuses a wallet operation from a page showing another wallet than the active one', async () => {

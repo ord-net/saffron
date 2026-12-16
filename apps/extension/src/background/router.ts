@@ -1,3 +1,4 @@
+import { UnknownBroadcastError } from '@saffron/core'
 import {
   activeWalletOperations,
   messageVersion,
@@ -74,6 +75,9 @@ function failure(error: unknown): OperationResponse {
   if (error instanceof LockedError) return { ok: false, error: error.message, code: 'locked' }
   if (error instanceof WalletChangedError) {
     return { ok: false, error: error.message, code: 'wallet-changed' }
+  }
+  if (error instanceof UnknownBroadcastError) {
+    return { ok: false, error: error.message, code: 'broadcast-unknown' }
   }
 
   return { ok: false, error: error.message }

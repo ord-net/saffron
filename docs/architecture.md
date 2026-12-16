@@ -2292,6 +2292,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   A view loaded again after it, as after a lock, shows only that message, with nothing to approve, since a send's would build another transaction and pay twice.
   Approving again shows it too when the request has gone stale, where a stale request otherwise says to ask the site again (**Lost broadcasts** in section 7).
   A miniscript send keeps the path first broadcast, since another path can spend different coins.
+  The window disables other paths while sending and keeps them disabled after a `broadcast-unknown` response from the service worker.
   The window holds a port of its own and sends on it every 20 seconds, so Chrome doesn't stop the service worker while the user reads.
 - **Pausing a site.** Every approval window's **Reject** button carries a dropdown menu with **Reject, and pause this site for a minute**, while loading too (`RejectButton` in `ui/pages/approve/reject-button.tsx`).
   While paused, its requests answer `4001` without opening a window.
