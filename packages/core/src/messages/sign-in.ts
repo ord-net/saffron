@@ -14,6 +14,7 @@ export type SignInChallenge = {
   origin: string
   nonce: string // 16 random bytes, base64url
   issuedAt: number // milliseconds
+  signOutOthers: boolean
 }
 
 export const signInWindowSeconds = 300
@@ -25,6 +26,9 @@ export const futureSignInMessage =
 export const notAnAddressMessage = 'Enter a Bitcoin address of the wallet that signs.'
 
 const title = 'Sign in to the Saffron portal'
+// Keep the five-line format. Older extensions still recognize a sign-in and refuse the
+// annotated origin, even when a site asks them to sign it as an ordinary message.
+const signOutSuffix = ' (sign out other sessions)'
 const signInTag = 'saffron/portal-sign-in'
 const clockSkewSeconds = 60
 const nonceBytes = 16
@@ -33,18 +37,22 @@ const publicKeyPattern = /^[0-9a-f]{64}$/
 const saffronPrefix = 'saffron-'
 const addressPrefix = 'address-'
 
-export function newSignInChallenge(origin: string, now: number): SignInChallenge {
+export function newSignInChallenge(
+  origin: string,
+  now: number,
+  signOutOthers = false,
+): SignInChallenge {
   const nonce = base64urlnopad.encode(crypto.getRandomValues(new Uint8Array(nonceBytes)))
 
-  return { origin, nonce, issuedAt: now }
+  return { origin, nonce, issuedAt: now, signOutOthers }
 }
 
 // The text every wallet signs, so a person reading it on any device sees which portal asks.
-export function signInText({ origin, nonce, issuedAt }: SignInChallenge): string {
+export function signInText({ origin, nonce, issuedAt, signOutOthers }: SignInChallenge): string {
   return [
     title,
     '',
-    `Portal: ${origin}`,
+    `Portal: ${origin}${signOutOthers ? signOutSuffix : ''}`,
     `Nonce: ${nonce}`,
     `Issued: ${new Date(issuedAt).toISOString()}`,
   ].join('\n')
@@ -55,7 +63,11 @@ export function parseSignInText(text: string): SignInChallenge | null {
 
   if (heading !== title || blank !== '' || rest.length > 0) return null
 
-  const origin = labelledValue(portal, 'Portal')
+  const portalValue = labelledValue(portal, 'Portal')
+  if (!portalValue) return null
+
+  const signOutOthers = portalValue.endsWith(signOutSuffix)
+  const origin = signOutOthers ? portalValue.slice(0, -signOutSuffix.length) : portalValue
   const nonceValue = labelledValue(nonce, 'Nonce')
   const issuedAt = Date.parse(labelledValue(issued, 'Issued') ?? '')
 
@@ -63,7 +75,7 @@ export function parseSignInText(text: string): SignInChallenge | null {
     return null
   }
 
-  const challenge = { origin, nonce: nonceValue, issuedAt }
+  const challenge = { origin, nonce: nonceValue, issuedAt, signOutOthers }
 
   return signInText(challenge) === text ? challenge : null
 }

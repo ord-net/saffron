@@ -1,5 +1,6 @@
 import {
   Button,
+  Checkbox,
   ChevronLeftIcon,
   CopyButton,
   groupClass,
@@ -24,6 +25,7 @@ export function SignInPage() {
   const [working, setWorking] = useState<Way | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pasting, setPasting] = useState(false)
+  const [signOutOthers, setSignOutOthers] = useState(false)
   const { lead, rest } = signerChoices(true)
   const offered = lead ? [lead, ...rest] : rest
   const hasSaffron = saffronInBrowser() !== null
@@ -74,12 +76,14 @@ export function SignInPage() {
           {signOutStatus.value?.relay === 'failed' && (
             <Notice>
               The relay didn't confirm sign-out. Your session may stay active there until it
-              expires.
+              expires. To end it, select <strong>Sign out other sessions</strong> and sign in with
+              the same account.
             </Notice>
           )}
           <div class={`w-full overflow-hidden ${groupClass}`}>
             {pasting ? (
               <SignatureSignIn
+                signOutOthers={signOutOthers}
                 working={working === 'signature'}
                 error={error}
                 onBack={closeManualSignIn}
@@ -99,7 +103,7 @@ export function SignInPage() {
                       fullWidth
                       loading={working === signer.id}
                       disabled={working !== null && working !== signer.id}
-                      onClick={() => signIn(signer.id, () => signInWith(signer))}
+                      onClick={() => signIn(signer.id, () => signInWith(signer, signOutOthers))}
                     >
                       Sign in with {signer.name}
                     </Button>
@@ -112,6 +116,14 @@ export function SignInPage() {
                   >
                     Sign with another wallet
                   </Button>
+                  <label class="flex cursor-pointer items-center gap-2 pt-1 text-sm">
+                    <Checkbox
+                      checked={signOutOthers}
+                      disabled={working !== null}
+                      onCheckedChange={setSignOutOthers}
+                    />
+                    Sign out other sessions
+                  </label>
                 </div>
                 {!hasSaffron && (
                   <p class="border-t border-line bg-sub-band px-5 py-3 text-center text-[12.5px] text-content-muted">
@@ -128,6 +140,7 @@ export function SignInPage() {
 }
 
 type SignatureSignInProps = {
+  signOutOthers: boolean
   working: boolean
   error: string | null
   onBack: () => void
@@ -135,8 +148,15 @@ type SignatureSignInProps = {
   onSignIn: (text: string, address: string, signature: string) => void
 }
 
-function SignatureSignIn({ working, error, onBack, onClearError, onSignIn }: SignatureSignInProps) {
-  const [text, setText] = useState(freshSignInText)
+function SignatureSignIn({
+  signOutOthers,
+  working,
+  error,
+  onBack,
+  onClearError,
+  onSignIn,
+}: SignatureSignInProps) {
+  const [text, setText] = useState(() => freshSignInText(signOutOthers))
   const [address, setAddress] = useState('')
   const [signature, setSignature] = useState('')
 
@@ -149,7 +169,7 @@ function SignatureSignIn({ working, error, onBack, onClearError, onSignIn }: Sig
   }
 
   function refreshText() {
-    setText(freshSignInText())
+    setText(freshSignInText(signOutOthers))
     onClearError()
   }
 

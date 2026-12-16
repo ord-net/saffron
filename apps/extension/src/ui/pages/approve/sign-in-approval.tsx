@@ -15,7 +15,11 @@ export function SignInApproval({ view, actions }: { view: SignInView; actions: A
       origin={view.origin}
       title={view.trusted ? 'Review sign-in' : 'Sign in to a new portal'}
       portalCard
-      footerNote="Open your portal account to set up shared wallets and review payments with your cosigners."
+      footerNote={
+        view.signOutOthers
+          ? "Signing in will end this account's other sessions on this portal."
+          : 'Open your portal account to set up shared wallets and review payments with your cosigners.'
+      }
       approveLabel="Sign in"
       walletId={walletId}
       problem={view.problem}

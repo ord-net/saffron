@@ -6,12 +6,12 @@ import { keepSaffronWallets } from './saffron-wallets'
 import { endSession, type PortalSession, signOutStatus, startSession } from './session'
 
 // What the signing wallet shows, fresh for each sign-in, for this portal alone.
-export function freshSignInText(): string {
-  return signInText(newSignInChallenge(portalOrigin(), Date.now()))
+export function freshSignInText(signOutOthers = false): string {
+  return signInText(newSignInChallenge(portalOrigin(), Date.now(), signOutOthers))
 }
 
-export async function signInWith(signer: Signer): Promise<void> {
-  const text = freshSignInText()
+export async function signInWith(signer: Signer, signOutOthers = false): Promise<void> {
+  const text = freshSignInText(signOutOthers)
 
   await finishSignIn(text, await signer.signIn(text))
 }

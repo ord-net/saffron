@@ -14,6 +14,7 @@ it('shows the chosen seed’s miniscript wallets and uses that seed to sign in',
   const view: Extract<ApprovalView, { kind: 'portal-sign-in' }> = {
     kind: 'portal-sign-in',
     origin: 'https://portal.example',
+    signOutOthers: true,
     trusted: true,
     problem: null,
     seeds: [
@@ -32,6 +33,7 @@ it('shows the chosen seed’s miniscript wallets and uses that seed to sign in',
 
   await show(h(SignInApproval, { view, actions: { approve, reject: vi.fn() } }))
 
+  expect(screen().textContent).toContain("Signing in will end this account's other sessions")
   const picker = screen().querySelector<HTMLSelectElement>('select[aria-label="Sign in as"]')
   if (!picker) throw new Error('Missing sign-in wallet picker')
 

@@ -141,7 +141,7 @@ function challenge(at = Date.now(), portal = portalUrl): string {
 
 describe('signInToPortal', () => {
   it("signs in with the seed's own key for the portal, and hands over its list key", async () => {
-    const text = challenge()
+    const text = signInText(newSignInChallenge(portalUrl, Date.now(), true))
     const answer = call('signInToPortal', { challenge: text }, portalUrl)
     const requestId = await waitingRequest()
 
@@ -151,6 +151,7 @@ describe('signInToPortal', () => {
     expect(await approvalView(requestId)).toEqual({
       kind: 'portal-sign-in',
       origin: portalUrl,
+      signOutOthers: true,
       trusted: true,
       seeds: [
         { walletId, name: 'Wallet 1', fingerprint: expectedFingerprint, miniscriptWallets: [] },

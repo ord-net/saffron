@@ -1686,14 +1686,18 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   **Sign in with Ledger** signs the text as a legacy message with the key of the device's first payment address (`m/84'/c'/0'/0/0`, the address as the device writes it, so a testnet one on regtest; `signInTextOnLedger`) and keeps the device's 8-character master key fingerprint locally in the portal's `localStorage` session for the top bar (never sent to the relay), and **Sign with another wallet** shows the text for any wallet that signs messages, with its address and signature pasted back; both make an address account (`address-<address>`), checked with `verifyMessageForAddress` (legacy signatures, the compressed P2PKH header on SegWit addresses included, or BIP322-simple for P2WPKH and P2TR).
   The text (`signInText`) names the portal's origin, a random nonce and when it was written, and holds for five minutes.
   The relay checks it names its `PORTAL_ORIGIN`, is fresh, and its nonce unused, then the signature, keeps the nonce until the text expires (`signInExpiresAt`), and answers a session that lasts 30 days, which the portal keeps in `localStorage` with the account and list key.
+  **Sign out other sessions** is off by default.
+  Selecting it before signing in adds ` (sign out other sessions)` to the signed `Portal` line, and Saffron's approval window explains the choice.
+  After verifying that text, the relay deletes the account's previous sessions before issuing the new one.
   **Sign out** in the account's menu ends the session at the relay too, and a session the relay no longer knows sends the portal back to sign-in.
   The tab ends its session and clears the account's data before asking the relay to sign out (`signOut`).
   The request uses `keepalive` so it can finish after the tab closes (`deleteSession`).
   If browser storage refuses a removal, the other cleanups and the relay request still run, and the sign-in page warns that reopening the portal may show wallets.
   The sign-in page shows **Waiting for the relay to confirm sign-out…** until the relay confirms or the request fails.
-  If the request fails, a warning replaces that message and says the session may still work at the relay until it expires.
+  If the request fails, the warning explains how to end the session by signing in again with the same account and selecting **Sign out other sessions**.
   Every tab shares the browser's storage, so a tab whose session another tab signed out, or the relay ended there, ends it too and goes back to sign-in (`followOtherTabs` in `account/session.ts`).
-  A sign-in in another tab leaves a tab's session as it is.
+  A sign-in in another tab leaves this tab's account in place.
+  If that sign-in ended this tab's session, the tab can still show what it has until the relay refuses the session or it expires.
   A page the browser kept while its tab was at another site hears none of that, so when Back shows it again it keeps its session only while the browser's storage still holds that one, and goes back to sign-in otherwise (`pageshow`, in `followOtherTabs`).
   Known low: a tab hears of a sign-out as its session leaves the browser's storage, so one whose session another tab's sign-in has since replaced there isn't told when a third tab signs that session out, and keeps its wallets on screen until the relay refuses the session.
   A session past its 30 days, or a Saffron session without a master key fingerprint, is removed from `localStorage`, with its list key, when the portal next reads it (`storedSession`).

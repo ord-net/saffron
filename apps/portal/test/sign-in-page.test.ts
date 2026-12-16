@@ -1,3 +1,4 @@
+import { parseSignInText } from '@saffron/core'
 import type { SaffronProvider } from '@saffron/provider'
 import { parseHTML } from 'linkedom'
 import { h, render } from 'preact'
@@ -95,40 +96,54 @@ describe('the portal sign-in page', () => {
     expect(buttons[0]?.className).toContain('bg-accent')
   })
 
-  it('opens manual signing in place and returns to the sign-in options on Back', async () => {
-    await showSignIn()
+  it.each([false, true])(
+    'keeps the sign-out choice (%s) when refreshing manual sign-in text',
+    async (signOutOthers) => {
+      await showSignIn()
 
-    const manual = actionButtons().find(
-      (button) => button.textContent === 'Sign with another wallet',
-    )
+      if (signOutOthers) {
+        await act(() => {
+          root().querySelector('input[type="checkbox"]')?.dispatchEvent(new window.Event('change'))
+        })
+      }
 
-    await act(() => {
-      manual?.click()
-    })
+      const manual = actionButtons().find(
+        (button) => button.textContent === 'Sign with another wallet',
+      )
 
-    const initialText = root().querySelector('[data-testid="sign-in-text"]')?.textContent ?? ''
+      await act(() => {
+        manual?.click()
+      })
 
-    expect(initialText).toContain('Portal: https://portal.saffron.money')
-    expect(actionButtons().map((button) => button.textContent)).not.toContain('Sign in with Ledger')
+      const initialText = root().querySelector('[data-testid="sign-in-text"]')?.textContent ?? ''
 
-    const refresh = actionButtons().find((button) => button.textContent === 'New text')
+      expect(initialText).toContain('Portal: https://portal.saffron.money')
+      expect(parseSignInText(initialText)?.signOutOthers).toBe(signOutOthers)
+      expect(actionButtons().map((button) => button.textContent)).not.toContain(
+        'Sign in with Ledger',
+      )
 
-    await act(() => {
-      refresh?.click()
-    })
+      const refresh = actionButtons().find((button) => button.textContent === 'New text')
 
-    expect(root().querySelector('[data-testid="sign-in-text"]')?.textContent).not.toBe(initialText)
+      await act(() => {
+        refresh?.click()
+      })
 
-    const back = root().querySelector('button[aria-label="Back"]') as HTMLButtonElement | null
+      const refreshed = root().querySelector('[data-testid="sign-in-text"]')?.textContent ?? ''
+      expect(refreshed).not.toBe(initialText)
+      expect(parseSignInText(refreshed)?.signOutOthers).toBe(signOutOthers)
 
-    await act(() => {
-      back?.click()
-    })
+      const back = root().querySelector('button[aria-label="Back"]') as HTMLButtonElement | null
 
-    expect(root().querySelector('[data-testid="sign-in-text"]')).toBeNull()
-    expect(actionButtons().map((button) => button.textContent)).toEqual([
-      'Sign in with Ledger',
-      'Sign with another wallet',
-    ])
-  })
+      await act(() => {
+        back?.click()
+      })
+
+      expect(root().querySelector('[data-testid="sign-in-text"]')).toBeNull()
+      expect(actionButtons().map((button) => button.textContent)).toEqual([
+        'Sign in with Ledger',
+        'Sign with another wallet',
+      ])
+    },
+  )
 })

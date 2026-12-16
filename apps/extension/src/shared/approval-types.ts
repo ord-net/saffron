@@ -151,6 +151,7 @@ export type ApprovalView =
   | {
       kind: 'portal-sign-in'
       origin: string
+      signOutOthers: boolean
       trusted: boolean // false the first time: signing in trusts it
       seeds: SignInSeed[] // the active wallet's own first
       problem: string | null

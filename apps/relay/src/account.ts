@@ -60,6 +60,7 @@ export class Account extends DurableObject<Env> {
       challenge.nonce,
       nonceExpiresAt,
     )
+    if (challenge.signOutOthers) this.sql.exec('DELETE FROM sessions')
     this.sql.exec(
       'INSERT INTO sessions (session_hash, expires_at) VALUES (?, ?)',
       sessionHash,
