@@ -217,9 +217,12 @@ describe('kept reads', () => {
     const locking = lock()
 
     coins.release()
-    await underWay
-    finishLock()
-    await locking
+    try {
+      await expect(underWay).rejects.toThrow(LockedError)
+    } finally {
+      finishLock()
+      await locking
+    }
 
     expect(written.mock.calls.filter(([items]) => sessionKeys.lastReads in items)).toEqual([])
     expect(await keptReads()).toBeUndefined()

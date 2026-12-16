@@ -400,6 +400,9 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   It also holds the last reads of the most recently checked wallet's addresses (section 7, **Address history**).
   That history cache stays in memory and session storage.
   Locking removes everything there except the kept snapshots (section 13), the Wallets list's totals and the site documents (section 4): the popup's memory, paused sites and the addresses' last reads go with it.
+  Starting a lock stops new reads of the key, and the lock listeners run even if Chrome refuses to clear session storage.
+  If removal fails, Saffron reports the error and tries to overwrite the key with `null` so a restarted worker stays locked.
+  If both writes fail, the running worker still refuses the key until a fresh unlock, but a restarted worker can find the old key.
   A send under review whose plan was still being stored when Saffron locked is removed again, secrets and all, and fails as locked, as a read of the wallet state or of a wallet's key that a lock crosses does (`watchForLock`).
   Wallet imports check for a lock before writing a secret or adding a record, so an import started before a reset never adds a wallet to a new vault.
   A secret write already under way finishes before the lock (`saveWalletSecret` in `background/state/state-store.ts`).
