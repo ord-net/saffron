@@ -161,6 +161,7 @@ If another address becomes primary, including when a reorg puts the shown addres
 - Text that is a portal's sign-in text for another origin than the calling site's, or a miniscript wallet's member statement, answers `-32602` before the window opens.
   A portal takes either, signed, as the user's own word to it, and `signInToPortal` and `proveMiniscriptKey` sign them ([portal-api.md](portal-api.md)).
   A site's own sign-in text signs like any message.
+- A six-line [marketplace challenge](#marketplace-identity-and-packages) for another host or port answers `-32602` before the window opens, including through WBIP.
 - `multiSignMessage` takes 1 to 20 messages, shown and signed in one window, in order.
 
 ### Marketplace identity and packages

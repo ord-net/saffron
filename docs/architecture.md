@@ -2374,7 +2374,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   A text holding a Unicode directional control (`Bidi_Control`: the overrides, embeddings, isolates and marks, such as U+202E) answers `-32602` before a window opens (`directionalControls` in `message-handlers.ts`): the window would draw the characters after it in another order than the signature covers, so the text it shows could read as something the signed text doesn't say.
   A portal takes a message an address signed as that address's sign-in (`verifySignIn`), so a text that reads as a sign-in (`parseSignInText`) for another origin than the calling site's answers `-32602` before a window opens: signed, it would sign that site in to the other portal as the user.
   So does one that reads as a member statement (`parseMemberStatement`), whatever portal it names, since only `proveMiniscriptKey` signs those.
-  Both are checked in `messageOf` (`message-handlers.ts`), which WBIP's `signMessage` and `signMultipleMessages` read their messages with too.
+  A six-line marketplace challenge naming another host or port also answers `-32602` before a window opens.
+  These checks run in `messageOf` (`message-handlers.ts`), which WBIP's `signMessage` and `signMultipleMessages` read their messages with too.
   WBIP's `signMessage` names the address to sign with, and the window's refusal of any other quotes it, so an `address` that isn't one of Saffron's network (`parseAddress`) answers `-32602` before a window opens, and the window quotes it as Saffron writes it (`addressOf` in `provider-params.ts`).
   `services/message-signing.ts` signs with that address's key (`addressKey`), wiped after.
 - **PSBTs** (Phase 3).
