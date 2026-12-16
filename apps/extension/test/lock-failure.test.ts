@@ -3,6 +3,7 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import type { OperationResponse } from '../src/messaging/operations'
+import { sessionKeys } from '../src/shared/storage-keys'
 import type { AppState } from '../src/shared/wallet-types'
 import { HomeScreen } from '../src/ui/pages/popup/home/home-screen'
 import { PopupApp } from '../src/ui/pages/popup/popup-app'
@@ -146,6 +147,32 @@ describe('locking from the popup', () => {
 
     expect(sendDrafts.value).toEqual({})
     expect(alerts()).not.toContain(lockRefusal)
+  })
+
+  it('shows the cleanup error on Unlock when Chrome only cleared the key', async () => {
+    let locked = false
+    const { held } = serve(({ operation }) =>
+      operation === 'app.state'
+        ? { ok: true, result: locked ? lockedState() : walletState() }
+        : 'hold',
+    )
+    await fakeBrowser.storage.session.set({ [sessionKeys.dataKey]: 'key' })
+    await show(h(PopupApp, { remembers: true }))
+    await settle()
+    await pressLockNow()
+
+    locked = true
+    await fakeBrowser.storage.session.set({ [sessionKeys.dataKey]: null })
+    held
+      .find(({ request }) => request.operation === 'vault.lock')
+      ?.respond({
+        ok: false,
+        error: 'Cannot remove session data',
+      })
+    await settle()
+
+    expect(buttonNamed('Unlock')).toBeDefined()
+    expect(alerts().join(' ')).toContain('Cannot remove session data')
   })
 
   it.each([

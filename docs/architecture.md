@@ -426,6 +426,7 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   Cmd+L or Ctrl+L locks from any screen of the popup or side panel.
   Home's **Lock**, Settings' **Lock now** and that shortcut close the toolbar's popup once Saffron locked (`lockNow` in `ui/session/lock.ts`); the side panel, and the popup's page in a tab, stay open at the unlock screen.
   If locking fails, the popup says why above the screen and keeps what was entered.
+  If Chrome clears the key but refuses to remove session data, the popup stays on **Unlock** and shows the cleanup error.
   A new recovery phrase or an imported secret also goes from memory once Back leaves the onboarding screens (`watchWalletDraft`).
 - While Saffron is locked, its toolbar icon is grey and faded and its title says so.
   The icon ships with the extension, drawn from the normal one ahead of time (`public/icon-locked`, by `apps/extension/scripts/render-icons.ts`), and the service worker switches to it when a session starts or locks, and when the service worker starts (`showLockState`).
@@ -2334,7 +2335,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   Each window's view saves the wallet it showed, and approving refuses once another wallet is active (`requireActiveSite`).
   Disconnecting from the site removes it from every wallet.
   In Settings, **Disconnect** removes the site only from the wallet shown under **Connected sites**.
-  The list clears when the active wallet changes, and a disconnect already under way checks that the wallet is still active when it removes the grant.
+  The list clears when the active wallet changes.
+  If the wallet was switched or removed before the grant update, **Disconnect** returns `wallet-changed` without sending site events.
 - **Portals.** The portal's methods (portal-api.md) answer a trusted portal alone (`apps/extension/src/background/services/trusted-portals.ts`): Saffron's own, always, and each origin the user approved `signInToPortal` from, kept in Settings (`trustedPortals`) in the clear like the endpoints, so a request is checked before any window unlocks Saffron.
   Any https site may ask to sign in, and in a development build an http one on localhost or 127.0.0.1 too (`canTrustPortal` in `config/portal.ts`).
   **Review sign-in** shows the full portal address, the wallet under **Sign in as**, and the miniscript wallets the portal will see for that choice.

@@ -53,7 +53,6 @@ export async function lockNow(): Promise<void> {
       cleanupOnLock()
       clearUnlockedState()
       refreshAppState().catch(() => undefined)
-      return
     }
 
     lockFailure.value = errorMessage(error)

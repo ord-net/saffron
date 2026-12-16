@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { RemoteAppState } from '../../../shared/wallet-types'
 import { HeroLayout } from '../../components/hero-layout'
 import { evaluatePasskey, passkeysSupported } from '../../passkeys/webauthn'
+import { lockFailure } from '../../session/lock'
 import {
   applyStateFrom,
   appState,
@@ -86,6 +87,9 @@ export function UnlockScreen({ offersReset = true }: { offersReset?: boolean }) 
         description="Unlock Saffron to see your wallets."
         actions={
           <>
+            {lockFailure.value && (
+              <Notice>Saffron locked, but some session data may remain. {lockFailure.value}</Notice>
+            )}
             {vault?.hasPassword && (
               <>
                 <TextInput

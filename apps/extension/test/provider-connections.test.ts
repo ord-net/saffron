@@ -24,6 +24,7 @@ import { walletAddresses } from '../src/background/services/wallet-addresses'
 import {
   addMnemonicWallet,
   addPrivateKeyWallet,
+  removeWallet,
   requireActiveWallet,
   selectWallet,
 } from '../src/background/services/wallets'
@@ -260,19 +261,21 @@ describe('connecting', () => {
     expect(await call('getAccounts', {})).toEqual([])
   })
 
-  it('refuses Disconnect if the active wallet changes after the router reads it', async () => {
+  it.each(['switch', 'removal'])('refuses Disconnect after a wallet %s', async (change) => {
     const first = await requireActiveWallet()
     await connect()
     const second = await addSecondWallet()
     await connect()
     await selectWallet(first.id)
+    await recordDocument(pageIn(7, 'document'), origin)
 
     const router = createRouter(handlers, {
       extensionId: 'saffron',
       extensionOrigin: 'chrome-extension://saffron/',
       activeWalletId: async () => {
         const shown = await requireActiveWallet()
-        await selectWallet(second.id)
+        if (change === 'switch') await selectWallet(second.id)
+        else await removeWallet(first.id)
         return shown.id
       },
     })
@@ -290,9 +293,12 @@ describe('connecting', () => {
     })
 
     expect(response).toMatchObject({ ok: false, code: 'wallet-changed' })
+    expect(sentEvents()).toEqual([])
     expect(await connectedSites()).toEqual([origin])
-    await selectWallet(first.id)
-    expect(await connectedSites()).toEqual([origin])
+    if (change === 'switch') {
+      await selectWallet(first.id)
+      expect(await connectedSites()).toEqual([origin])
+    }
   })
 })
 

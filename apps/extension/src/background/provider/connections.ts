@@ -205,11 +205,15 @@ export async function disconnectSite(
   origin: string,
   scope: 'active' | 'any',
 ): Promise<void> {
+  // A removed wallet skips the update, so Settings must see the same refusal as for a switch.
+  let inScope = scope === 'any'
   await updateAccountState(walletId, network, (current, state) => {
-    if (scope === 'active' && state.activeWalletId !== walletId) throw new WalletChangedError()
+    if (state.activeWalletId === walletId) inScope = true
+    if (!inScope) return current
 
     return { ...current, connectedSites: current.connectedSites.filter((site) => site !== origin) }
   })
+  if (!inScope) throw new WalletChangedError()
 }
 
 export function lockedError(): ProviderError {
