@@ -68,6 +68,12 @@ function broadcastCount() {
   return chain.requests.filter((url) => url.endsWith('/tx')).length
 }
 
+function refusedBroadcast(reason: string) {
+  return new Response(`sendrawtransaction RPC error: {"code":-26,"message":"${reason}"}`, {
+    status: 400,
+  })
+}
+
 function tipRequests() {
   return chain.requests.filter((url) => url.endsWith('/blocks')).length
 }
@@ -147,7 +153,7 @@ describe('change addresses', () => {
 
     const preview = await send('10000')
 
-    chain.replyToBroadcast(() => new Response('bad-txns', { status: 400 }))
+    chain.replyToBroadcast(() => refusedBroadcast('bad-txns'))
     await expect(confirmSend(preview.planId)).rejects.toThrow('bad-txns')
 
     chain.replyToBroadcast(acceptedBroadcast)
@@ -412,7 +418,7 @@ describe('broadcast', () => {
     const preview = await send('max')
     const [fundingTxid] = preview.inputs[0]?.outpoint.split(':') ?? []
 
-    chain.replyToBroadcast(() => new Response('bad-txns', { status: 400 }))
+    chain.replyToBroadcast(() => refusedBroadcast('bad-txns'))
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
       chain.fetch(url.endsWith('/hex') ? `${esploraUrl}tx/${fundingTxid}/hex` : url, init),
     )
@@ -489,15 +495,7 @@ describe('broadcast', () => {
   it('says in plain words why the node refused a broadcast, and keeps the coins spendable', async () => {
     const preview = await send('max')
 
-    chain.replyToBroadcast(
-      () =>
-        new Response(
-          'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}',
-          {
-            status: 400,
-          },
-        ),
-    )
+    chain.replyToBroadcast(() => refusedBroadcast('min relay fee not met'))
 
     await expect(confirmSend(preview.planId)).rejects.toThrow(
       'The fee rate is below the lowest one nodes pass on. Choose a higher fee.',

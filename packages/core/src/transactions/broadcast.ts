@@ -39,12 +39,15 @@ export async function broadcastTransaction(
   }
 }
 
-// An answer in the 400s refuses the transaction. No answer, or a 5xx or a redirect from a server
-// or proxy in front of Esplora, says nothing of whether the node took it.
+// A proxy can return a 4xx too. Look for Esplora's answer from the node.
 function isRefusal(error: unknown): error is Error {
   const status = (error as { status?: unknown } | null)?.status
 
-  return error instanceof Error && typeof status === 'number' && status >= 400 && status < 500
+  return (
+    error instanceof Error &&
+    status === 400 &&
+    error.message.startsWith('HTTP 400: sendrawtransaction RPC error:')
+  )
 }
 
 async function isKnown(esplora: Broadcaster, txid: string): Promise<boolean> {
