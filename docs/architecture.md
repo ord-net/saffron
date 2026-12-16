@@ -756,7 +756,9 @@ interface OrdClient {      // ord server, Accept: application/json
     The side panel stays open while Chrome asks.
   - Custom endpoints are saved only once they pass the health check.
     If the wallet locked or another save started during the check, the settings write refuses the old choice.
-    Changing either server drops the snapshot, the last sync, older pages of **Activity** and the popup's pending send.
+    Changing either server drops the snapshot, the last sync, older pages of **Activity**, the Wallets list's totals and the popup's pending send.
+    A sync checks again after saving its snapshot, and the change waits for totals already being written before clearing them.
+    Settings checks the new servers and shows only the latest check for the pair in use.
     A site's transaction review remembers which servers it started with (`endpointGeneration`), so a change even while the window loads prevents approval.
     Both the popup and a site's window check again immediately before broadcasting, after the spend and wallet checks.
     If a broadcast went unanswered, the warning that it may have gone out still takes precedence.

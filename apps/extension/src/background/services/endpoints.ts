@@ -11,7 +11,7 @@ import { sessionKeys } from '../../shared/storage-keys'
 import type { WalletNetwork } from '../../shared/wallet-types'
 import { forgetSnapshots } from '../state/snapshot-store'
 import { loadWalletState } from '../state/state-store'
-import { removeStorage } from '../storage/extension-storage'
+import { removeStorage, sessionUpdatesSettled } from '../storage/extension-storage'
 import { hostAccessMessage, removeUnusedHostAccess } from './host-access'
 import { requireSameSession, watchForLock } from './session'
 import { loadSettings, saveEndpoints } from './settings'
@@ -84,6 +84,10 @@ async function forgetChainData(network: WalletNetwork, walletIds: string[]): Pro
   generation += 1
   for (const listener of changeListeners) listener()
 
-  await Promise.all([forgetSnapshots(walletIds), removeStorage('session', sessionKeys.pendingPlan)])
+  await Promise.all([
+    forgetSnapshots(walletIds),
+    removeStorage('session', sessionKeys.pendingPlan),
+    sessionUpdatesSettled(),
+  ])
   await removeStorage('session', [sessionKeys.walletTotals(network), sessionKeys.addressScans])
 }

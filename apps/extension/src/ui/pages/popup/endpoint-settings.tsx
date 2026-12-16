@@ -7,7 +7,6 @@ import { hasHostAccess } from '../../../shared/host-access'
 import type { Settings } from '../../../shared/wallet-types'
 import { describeEndpointProblem } from '../../format/endpoint-problem'
 import { errorMessage, perform, refreshAppState } from '../../stores/app'
-import { refreshConnection } from '../../stores/connection'
 import { serverDraft } from '../../stores/server-draft'
 import { surface } from '../../stores/surface'
 
@@ -71,7 +70,6 @@ export function EndpointSettings({ settings }: { settings: Settings }) {
       if (result.problems.length === 0) {
         serverDraft.value = null
         await refreshAppState()
-        refreshConnection()
       }
     } catch (caught) {
       setError(errorMessage(caught))
