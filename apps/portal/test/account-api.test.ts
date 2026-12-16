@@ -39,6 +39,13 @@ describe('account API calls', () => {
     )
   })
 
+  it('accepts a conflict only for a wallet list write, never as confirmation of sign-out', async () => {
+    vi.stubGlobal('location', { origin: 'https://portal.saffron.money' })
+    vi.stubGlobal('fetch', async () => Response.json({ error: 'Conflict' }, { status: 409 }))
+
+    await expect(deleteSession(saffronSession)).rejects.toThrow('Conflict')
+  })
+
   it('refuses a redirect from the relay', async () => {
     vi.stubGlobal('location', { origin: 'https://portal.saffron.money' })
     vi.stubGlobal(

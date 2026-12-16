@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { keyExpressionAt, mnemonicToSeed, networks } from '@saffron/core'
+import {
+  keyExpressionAt,
+  mayHaveGoneOutMessage,
+  mnemonicToSeed,
+  networks,
+  transactionIdOf,
+} from '@saffron/core'
 import { analyzeWallet, loadMiniscript } from '@saffron/miniscript'
 import { providerErrorCodes } from '@saffron/provider'
 import { hex } from '@scure/base'
@@ -211,5 +217,31 @@ describe('a connected miniscript wallet', () => {
 
     expect(await answer).toMatch(/^[0-9a-f]{64}$/)
     expect(witness?.map((item) => hex.encode(item))).toContain(secret)
+  })
+
+  it('allows only the original spend path after an unanswered broadcast', async () => {
+    chain.fund(await paymentAddress('receive', 0), 50_000n)
+    const broadcasts: string[] = []
+    chain.replyToBroadcast((transactionHex) => {
+      broadcasts.push(transactionIdOf(transactionHex))
+      if (broadcasts.length === 1) throw new TypeError('Failed to fetch')
+
+      return acceptedBroadcast(transactionHex)
+    })
+
+    const answer = call('sendBitcoin', { toAddress: externalAddress, satoshis: 10_000 })
+    const requestId = await waitingRequest(page.requests.length + 1)
+    const choice = { walletId, pathIndex: hashPath, preimages: [secret] }
+
+    await approvalView(requestId)
+    await expect(approve(requestId, choice)).rejects.toThrow(mayHaveGoneOutMessage)
+    await expect(approve(requestId, { walletId, pathIndex: hashPath + 1 })).rejects.toThrow(
+      mayHaveGoneOutMessage,
+    )
+    expect(broadcasts).toHaveLength(1)
+
+    await approve(requestId, choice)
+    const txid = await answer
+    expect(broadcasts).toEqual([txid, txid])
   })
 })

@@ -1,5 +1,5 @@
 import { inscriptionIdPattern } from '@saffron/chain'
-import { feeRateRange, isCount, isValidFeeRate } from '@saffron/core'
+import { feeRateRange, isCount, isValidFeeRate, UnknownBroadcastError } from '@saffron/core'
 import type { CommonRequests } from '@saffron/provider'
 import type { WalletNetwork } from '../../shared/wallet-types'
 import { sendLedgerApproval } from '../services/ledger-signing'
@@ -98,6 +98,7 @@ async function sendFor(
   await requireConnectionUnlessLocked(origin)
 
   let shown: { walletId: string; network: WalletNetwork; sends: SiteSend[] } | null = null
+  let unanswered: { send: SiteSend; message: string } | null = null
 
   return requestApproval(
     {
@@ -137,12 +138,22 @@ async function sendFor(
 
         const send = shown.sends.find(({ pending }) => pending.pathIndex === pathIndex)
 
+        // Each path has its own transaction. Only the one already attempted is safe to resend.
+        if (unanswered && send !== unanswered.send) throw new Error(unanswered.message)
         if (!send) throw new Error(choosePathMessage)
 
+        const options = { recipientChecked, ledger, preimages }
         const lockedSince = watchForLock()
         await requireActiveSite(shown.walletId, shown.network, origin)
 
-        return sendForSite(origin, send, { recipientChecked, ledger, preimages }, lockedSince)
+        try {
+          return await sendForSite(origin, send, options, lockedSince)
+        } catch (error) {
+          if (error instanceof UnknownBroadcastError) {
+            unanswered ??= { send, message: error.message }
+          }
+          throw error
+        }
       },
     },
     requesterGone,

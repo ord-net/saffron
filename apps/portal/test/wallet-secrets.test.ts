@@ -4,7 +4,7 @@ import { newWalletSecret, walletIdOf } from '../src/events/wallet-keys'
 import { addressSession, saffronSession } from './session-fixture'
 
 vi.mock('../src/account/account-api', () => ({
-  deleteSession: vi.fn(),
+  deleteSession: vi.fn(async () => {}),
   readWalletList: vi.fn(),
   writeWalletList: vi.fn(),
 }))
@@ -193,6 +193,22 @@ describe("a wallet's secret from its ID", () => {
     expect(first.walletSecret(walletIdOf(opened))).toBeNull()
   })
 
+  it('keeps a late sign-out failure out of the next session', async () => {
+    await loaded()
+    const { deleteSession } = await import('../src/account/account-api')
+    const { signOut } = await import('../src/account/sign-in')
+    const { currentSession, signOutStatus, startSession } = await import('../src/account/session')
+
+    vi.mocked(deleteSession).mockRejectedValueOnce(new Error('Offline'))
+    const ending = signOut(addressSession)
+
+    startSession(saffronSession)
+    await expect(ending).rejects.toThrow('Offline')
+
+    expect(currentSession.value).toEqual(saffronSession)
+    expect(signOutStatus.value).toBeNull()
+  })
+
   // A session that expired, or was signed out in another tab, ends with nobody to hear it.
   it('forgets the wallets a tab opened when it loads with no session', async () => {
     const secret = newWalletSecret()
@@ -236,6 +252,31 @@ describe("a wallet's secret from its ID", () => {
 
     expect(signedIn.walletSecret(walletIdOf(secret))).toBe(secret)
     expect(signedIn.awaitsInvite(secret)).toBe(true)
+  })
+
+  it('drops an unanswered invite even when the tab cannot remove it at sign-out', async () => {
+    const tab = await loadedAs(null)
+    const { endSession, startSession } = await import('../src/account/session')
+    const pending = tab.noteInvitedWallet(newWalletSecret())
+
+    startSession(addressSession)
+    const removal = vi.spyOn(sessionStorage, 'removeItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable')
+    })
+
+    try {
+      expect(endSession(addressSession)).toEqual({ browserFailed: true, relay: null })
+    } finally {
+      removal.mockRestore()
+    }
+
+    startSession(saffronSession)
+    expect(tab.walletSecret(pending)).toBeNull()
+
+    const fresh = newWalletSecret()
+    tab.noteInvitedWallet(fresh)
+    expect(tab.awaitsInvite(fresh)).toBe(true)
+    expect(tab.walletSecret(pending)).toBeNull()
   })
 
   it('reads none from a tab whose opened wallets are damaged', async () => {

@@ -8,6 +8,7 @@ import {
   TextInput,
 } from '@saffron/ui'
 import { useState } from 'preact/hooks'
+import { signOutStatus } from '../../account/session'
 import { freshSignInText, signInWith, signInWithSignature } from '../../account/sign-in'
 import { saffronInBrowser } from '../../saffron'
 import type { Signer } from '../../signers/signer'
@@ -61,6 +62,21 @@ export function SignInPage() {
             <h1 class="text-[22px] leading-tight font-semibold tracking-tight">Saffron portal</h1>
           </div>
 
+          {signOutStatus.value?.browserFailed && (
+            <Notice>
+              This browser couldn't clear all session data. Reopening the portal may show your
+              wallets.
+            </Notice>
+          )}
+          {signOutStatus.value?.relay === 'pending' && (
+            <Notice tone="info">Waiting for the relay to confirm sign-out…</Notice>
+          )}
+          {signOutStatus.value?.relay === 'failed' && (
+            <Notice>
+              The relay didn't confirm sign-out. Your session may stay active there until it
+              expires.
+            </Notice>
+          )}
           <div class={`w-full overflow-hidden ${groupClass}`}>
             {pasting ? (
               <SignatureSignIn

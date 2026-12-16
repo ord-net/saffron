@@ -40,6 +40,8 @@ import {
 } from '../src/background/services/portal-signing'
 import { LockedError, lock, unlock } from '../src/background/services/session'
 import { loadSettings, setCollections } from '../src/background/services/settings'
+import { askSiteAgain } from '../src/background/services/site-window'
+import { StaleReviewError } from '../src/background/services/stale-review'
 import {
   defaultPortal,
   forgetPortal,
@@ -63,6 +65,7 @@ import {
   failureOf,
   openWindows,
   origin,
+  rejectedInSaffron,
   stopWatching,
   waitingRequest,
   watchApprovalWindows,
@@ -385,6 +388,61 @@ describe('signInToPortal', () => {
       }),
       expect.objectContaining({ name: 'Unset', inviteLink: null, backup: null }),
     ])
+  })
+
+  it('shares only the wallets shown at sign-in', async () => {
+    const answer = call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin)
+    const requestId = await waitingRequest()
+
+    await approvalView(requestId)
+    await addMiniscriptWallet({
+      parentWalletId: walletId,
+      name: 'Added later',
+      text: await miniscriptWalletText(10),
+    })
+
+    await expect(approve(requestId, { walletId })).rejects.toThrow('wallets changed')
+    expect(await trustedPortals()).not.toContain(origin)
+    await rejectApproval(requestId)
+    await failureOf(answer)
+  })
+
+  it('asks for a fresh sign-in if the portal was removed after review', async () => {
+    await trustPortal(origin)
+
+    const answer = failureOf(
+      call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin),
+    )
+    const requestId = await waitingRequest()
+
+    expect(await approvalView(requestId)).toMatchObject({ trusted: true })
+    await forgetPortal(origin)
+    const approval = approve(requestId, { walletId })
+    await expect(approval).rejects.toThrow(StaleReviewError)
+    await expect(approval).rejects.toThrow(askSiteAgain)
+    expect(await trustedPortals()).not.toContain(origin)
+    await rejectApproval(requestId)
+    expect(await answer).toEqual(rejectedInSaffron)
+  })
+
+  it('grants no trust when a lock interrupts a new sign-in', async () => {
+    const answer = call('signInToPortal', { challenge: challenge(Date.now(), origin) }, origin)
+    const requestId = await waitingRequest()
+
+    await approvalView(requestId)
+    const signing = await import('../src/background/services/portal-signing')
+    const sign = signing.signInToPortal
+    vi.spyOn(signing, 'signInToPortal').mockImplementationOnce(async (...args) => {
+      const signed = await sign(...args)
+
+      await lock()
+      return signed
+    })
+
+    await expect(approve(requestId, { walletId })).rejects.toThrow(LockedError)
+    expect(await trustedPortals()).not.toContain(origin)
+    await rejectApproval(requestId)
+    await failureOf(answer)
   })
 
   it('refuses a sign-in that expired while its window was open', async () => {

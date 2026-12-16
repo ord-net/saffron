@@ -20,7 +20,12 @@ import { setCollections } from '../src/background/services/settings'
 import { syncActiveWallet } from '../src/background/services/sync'
 import { resetVault } from '../src/background/services/vault-reset'
 import { recordWalletTotal } from '../src/background/services/wallet-totals'
-import { addPrivateKeyWallet } from '../src/background/services/wallets'
+import {
+  addLedgerWallet,
+  addMnemonicWallet,
+  addPrivateKeyWallet,
+} from '../src/background/services/wallets'
+import * as store from '../src/background/state/state-store'
 import {
   loadWalletSecret,
   loadWalletState,
@@ -37,12 +42,14 @@ import { localKeys, sessionKeys } from '../src/shared/storage-keys'
 import { externalAddress, type FakeChain } from './fake-chain'
 import {
   activeAccountState,
+  mnemonic,
   paymentAddress,
   restartBrowser,
   send,
   startWallet,
   vaultPassword,
 } from './service-setup'
+import { ledgerOf } from './software-ledger'
 
 async function storeSealed(key: string, purpose: string, value: unknown): Promise<void> {
   const session = await requireSession()
@@ -624,6 +631,50 @@ describe('stored wallet state', () => {
     await expect(adding).rejects.toBeInstanceOf(LockedError)
 
     expect((await loadWalletState()).wallets).toEqual([])
+  })
+
+  it.each([
+    ['recovery phrase', () => addMnemonicWallet({ name: '', mnemonic, passphrase: 'another' })],
+    [
+      'private key',
+      () => addPrivateKeyWallet({ name: '', privateKey: '01'.repeat(32), scriptType: 'p2tr' }),
+    ],
+    [
+      'Ledger',
+      async () => addLedgerWallet({ name: '', network: 'regtest', keys: (await ledgerOf()).keys }),
+    ],
+  ] as const)('keeps a %s import out of a replacement vault', async (_, add) => {
+    // The import has read the old state when the reset lands.
+    vi.spyOn(store, 'loadWalletState').mockImplementationOnce(async () => {
+      await resetVault()
+      await createVault(vaultPassword)
+
+      return state
+    })
+
+    await expect(add()).rejects.toBeInstanceOf(LockedError)
+    expect(Object.keys(await fakeBrowser.storage.local.get(null))).toEqual([localKeys.vault])
+  })
+
+  it('clears a wallet secret whose write was already under way at reset', async () => {
+    const id = crypto.randomUUID()
+
+    vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(id)
+    const write = holdWrite(localKeys.walletSecret(id), 'local')
+    const adding = addPrivateKeyWallet({
+      name: '',
+      privateKey: '01'.repeat(32),
+      scriptType: 'p2tr',
+    })
+
+    await write.held
+    const resetting = resetVault()
+
+    await macrotask()
+    write.release()
+    await resetting
+    await expect(adding).rejects.toBeInstanceOf(LockedError)
+    expect(await fakeBrowser.storage.local.get(null)).toEqual({})
   })
 
   it.each(['snapshot', 'derived addresses'])(

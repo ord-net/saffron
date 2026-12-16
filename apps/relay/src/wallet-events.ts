@@ -18,15 +18,16 @@ import {
 
 type Join = Extract<ClientMessage, { type: 'join' }>
 
-type Attachment = { walletId: string; author: string | null } // null until the socket joins
+type Attachment = { author: null } | { author: string; account: string; sessionHash: string }
 
 // One per wallet. The first join claims the wallet with its write token, stored only as a
 // hash; every later join must bring the same token, and every join a session of a signed-in
 // account. Each socket must join before it can post, and each post keeps who posted it, by an
 // author keyed with a secret the wallet keeps, which the socket is told when it joins.
-// Reads and writes stay synchronous after the last await, so every socket sees messages in order.
 // A wallet with a message is kept for good; one nobody posts in goes after EMPTY_WALLET_SECONDS.
 export class WalletEvents extends DurableObject<Env> {
+  private handling = Promise.resolve()
+
   constructor(context: DurableObjectState, env: Env) {
     super(context, env)
     this.createTables()
@@ -41,7 +42,7 @@ export class WalletEvents extends DurableObject<Env> {
     if (!walletId) return new Response('Not found', { status: 404 })
 
     const pair = new WebSocketPair()
-    const attachment: Attachment = { walletId, author: null }
+    const attachment: Attachment = { author: null }
 
     this.ctx.acceptWebSocket(pair[1])
     pair[1].serializeAttachment(attachment)
@@ -51,7 +52,32 @@ export class WalletEvents extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
 
-  override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+  override webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    return this.inOrder(() => this.handleMessage(socket, data))
+  }
+
+  override alarm(): Promise<void> {
+    return this.inOrder(async () => {
+      if (!this.isEmpty()) return
+
+      for (const socket of this.ctx.getWebSockets()) closeSocket(socket, 1000, 'This link expired')
+
+      await this.ctx.storage.deleteAll()
+      this.createTables()
+    })
+  }
+
+  // During a post's session checks, a join mustn't miss the post and expiry mustn't
+  // delete the claim. Run joins, posts and expiry in the order they arrived.
+  private inOrder(handle: () => Promise<void>): Promise<void> {
+    const handled = this.handling.then(handle)
+
+    this.handling = handled.catch(() => undefined)
+
+    return handled
+  }
+
+  private async handleMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const message = typeof data === 'string' ? parseClientMessage(data) : null
 
     if (!message) return refuse(socket, 'The relay could not read that message')
@@ -64,22 +90,13 @@ export class WalletEvents extends DurableObject<Env> {
     return this.post(socket, author, message.body)
   }
 
-  // Only an empty wallet goes: one with a message is kept, even if an alarm fires on it.
-  override async alarm(): Promise<void> {
-    if (!this.isEmpty()) return
-
-    for (const socket of this.ctx.getWebSockets()) socket.close(1000, 'This link expired')
-
-    await this.ctx.storage.deleteAll()
-    this.createTables()
-  }
-
   private async join(socket: WebSocket, { token, after, account, session }: Join): Promise<void> {
     const [tokenHash, sessionHash] = await Promise.all([sha256Hex(token), sha256Hex(session)])
 
     if (!(await this.env.ACCOUNTS.getByName(account).hasSession(sessionHash))) {
       return refuse(socket, signInAgainMessage)
     }
+    if (socket.readyState !== WebSocket.OPEN) return
 
     const claimed = this.ctx.storage.sql
       .exec<{ token_hash: string }>('SELECT token_hash FROM claim')
@@ -93,9 +110,8 @@ export class WalletEvents extends DurableObject<Env> {
       this.ctx.storage.sql.exec('INSERT INTO claim (id, token_hash) VALUES (1, ?)', tokenHash)
     }
 
-    const { walletId } = attachmentOf(socket)
     const author = this.authorOf(account)
-    const attachment: Attachment = { walletId, author }
+    const attachment: Attachment = { author, account, sessionHash }
 
     socket.serializeAttachment(attachment)
 
@@ -129,7 +145,56 @@ export class WalletEvents extends DurableObject<Env> {
     return walletAuthor(secret, account)
   }
 
+  // Check each joined session once per post, even when several tabs share it.
+  private async currentPeers(sender: WebSocket): Promise<Set<WebSocket>> {
+    const checks = new Map<string, Promise<boolean>>()
+    const peers = new Set<WebSocket>()
+    // The portal can leave the wallet just after posting. Check the sender even if it left.
+    const sockets = new Set([sender, ...this.ctx.getWebSockets()])
+
+    await Promise.all(
+      Array.from(sockets, async (peer) => {
+        if (peer !== sender && peer.readyState !== WebSocket.OPEN) return
+
+        const member = attachmentOf(peer)
+
+        if (member.author === null) return
+
+        const { account, sessionHash } = member
+
+        // A socket joined before the relay kept the session hash must sign in again.
+        if (!account || !sessionHash) return refuse(peer, signInAgainMessage)
+
+        let check = checks.get(sessionHash)
+
+        if (!check) {
+          check = this.env.ACCOUNTS.getByName(account).hasSession(sessionHash)
+          checks.set(sessionHash, check)
+        }
+
+        if (await check) peers.add(peer)
+        else refuse(peer, signInAgainMessage)
+      }),
+    )
+
+    return peers
+  }
+
   private async post(socket: WebSocket, author: string, body: string): Promise<void> {
+    let peers: Set<WebSocket>
+
+    try {
+      peers = await this.currentPeers(socket)
+    } catch {
+      return refuse(
+        socket,
+        'The relay could not check wallet sessions. Your message was not saved.',
+        1011,
+      )
+    }
+
+    if (!peers.has(socket)) return
+
     const { used } = this.ctx.storage.sql
       .exec<{ used: number }>(
         'SELECT COALESCE(SUM(MAX(LENGTH(body), ?)), 0) AS used FROM messages',
@@ -148,8 +213,8 @@ export class WalletEvents extends DurableObject<Env> {
       )
       .one()
 
-    for (const peer of this.ctx.getWebSockets()) {
-      if (attachmentOf(peer).author !== null && peer.readyState === WebSocket.OPEN) {
+    for (const peer of peers) {
+      if (peer.readyState === WebSocket.OPEN) {
         send(peer, { type: 'message', sequence, author, body })
       }
     }
@@ -188,7 +253,15 @@ function send(socket: WebSocket, message: ServerMessage): void {
   socket.send(JSON.stringify(message))
 }
 
-function refuse(socket: WebSocket, message: string): void {
+function closeSocket(socket: WebSocket, code: number, message: string): void {
+  // A post already waiting in the queue mustn't outlive a refusal or an expired claim.
+  socket.serializeAttachment({ author: null } satisfies Attachment)
+  socket.close(code, message)
+}
+
+function refuse(socket: WebSocket, message: string, code = 1008): void {
+  if (socket.readyState !== WebSocket.OPEN) return
+
   send(socket, { type: 'error', message })
-  socket.close(1008, message)
+  closeSocket(socket, code, message)
 }

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createTestHarness } from 'wrangler'
+import { createTestHarness, experimental_readRawConfig } from 'wrangler'
 import {
+  accountPath,
   eventsPath,
   keepAlive,
   maximumBodyLength,
@@ -12,7 +13,7 @@ import {
   parseClientMessage,
   signInAgainMessage,
 } from '../src/protocol'
-import { type Member, signedInMember } from './accounts-client'
+import { type Member, relayFetch, signedInMember } from './accounts-client'
 import { connect, type Peer, randomId } from './relay-client'
 
 const root = resolve(import.meta.dirname, '..')
@@ -132,6 +133,25 @@ describe('relay', () => {
     for (const peer of [first, second, later]) peer.close()
   })
 
+  it('keeps posts when the sender leaves the wallet right after sending', async () => {
+    const walletId = randomId(16)
+    const token = randomId(32)
+    const observer = await joined(baseUrl, alice, walletId, token)
+    const sender = await joined(baseUrl, bob, walletId, token)
+
+    sender.send({ type: 'post', body: 'first' })
+    sender.send({ type: 'post', body: 'second' })
+    sender.close()
+    await observer.waitFor(3)
+    expect(bodies(observer)).toEqual(['first', 'second'])
+
+    const later = await joined(baseUrl, bob, walletId, token)
+
+    expect(bodies(later)).toEqual(bodies(observer))
+    observer.close()
+    later.close()
+  })
+
   it('tells each socket its own author: one per account throughout a wallet, another in each wallet', async () => {
     const walletId = randomId(16)
     const token = randomId(32)
@@ -184,6 +204,84 @@ describe('relay', () => {
 
     expect(await stranger.waitFor(1)).toEqual([{ type: 'error', message: signInAgainMessage }])
     expect((await stranger.closed).code).toBe(1008)
+  })
+
+  it('tells the sender its post was not saved when a recipient session check fails', async () => {
+    const member = await signedInMember(baseUrl)
+    const walletId = randomId(16)
+    const token = randomId(32)
+    const sender = await joined(baseUrl, alice, walletId, token)
+    const recipient = await joined(baseUrl, member, walletId, token)
+    const storage = await server.getWorker().getDurableObjectStorage('ACCOUNTS', {
+      name: member.account,
+    })
+    const message = 'The relay could not check wallet sessions. Your message was not saved.'
+
+    // Make the recipient's account RPC throw instead of reporting an expired session.
+    await storage.exec('ALTER TABLE sessions RENAME COLUMN expires_at TO unavailable')
+    try {
+      sender.send({ type: 'post', body: 'lost' })
+      expect((await sender.waitFor(2))[1]).toEqual({ type: 'error', message })
+      expect(await sender.closed).toEqual({ code: 1011, reason: message })
+    } finally {
+      await storage.exec('ALTER TABLE sessions RENAME COLUMN unavailable TO expires_at')
+    }
+
+    recipient.send({ type: 'post', body: 'kept' })
+    await recipient.waitFor(2)
+    expect(bodies(recipient)).toEqual(['kept'])
+    const later = await joined(baseUrl, alice, walletId, token)
+
+    expect(bodies(later)).toEqual(['kept'])
+    later.close()
+    recipient.close()
+  })
+
+  it('refuses a post after sign-out and leaves it out of the wallet history', async () => {
+    const member = await signedInMember(baseUrl)
+    const walletId = randomId(16)
+    const token = randomId(32)
+    const peer = await joined(baseUrl, member, walletId, token)
+    const signedOut = await relayFetch(baseUrl, accountPath(member.account, 'sessions'), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${member.session}` },
+    })
+
+    expect(signedOut.status).toBe(204)
+    peer.send({ type: 'post', body: 'late' })
+    expect((await peer.waitFor(2))[1]).toEqual({ type: 'error', message: signInAgainMessage })
+    expect((await peer.closed).code).toBe(1008)
+
+    const next = await joined(baseUrl, alice, walletId, token)
+
+    expect(bodies(next)).toEqual([])
+    next.close()
+  })
+
+  it('ends delivery on expiry and keeps other sockets in order as another joins', async () => {
+    const member = await signedInMember(baseUrl)
+    const walletId = randomId(16)
+    const token = randomId(32)
+    const expired = await joined(baseUrl, member, walletId, token)
+    const first = await joined(baseUrl, alice, walletId, token)
+    const second = await joined(baseUrl, alice, walletId, token)
+    const joining = await connect(baseUrl, walletId)
+    const storage = await server.getWorker().getDurableObjectStorage('ACCOUNTS', {
+      name: member.account,
+    })
+
+    await storage.exec('UPDATE sessions SET expires_at = 0')
+    first.send({ type: 'post', body: 'one' })
+    joining.send({ type: 'join', token, after: 0, account: bob.account, session: bob.session })
+    first.send({ type: 'post', body: 'two' })
+    expect((await expired.waitFor(2))[1]).toEqual({ type: 'error', message: signInAgainMessage })
+    expect((await expired.closed).code).toBe(1008)
+
+    for (const peer of [first, second, joining]) {
+      await peer.waitFor(3)
+      expect(bodies(peer)).toEqual(['one', 'two'])
+      peer.close()
+    }
   })
 
   it('refuses a token that is not the one the wallet was claimed with', async () => {
@@ -304,6 +402,39 @@ describe('a wallet at the relay', () => {
     expect(newcomer.received).toEqual([{ type: 'ready', author: expect.any(String) }])
     expect(authorOf(newcomer)).not.toBe(authorOf(peer))
     newcomer.close()
+  })
+
+  it('keeps the claim and authors when expiry meets the first post during its session check', async () => {
+    const { rawConfig } = experimental_readRawConfig({ config: resolve(root, 'wrangler.jsonc') })
+    const expiring = createTestHarness({
+      root,
+      workers: [{ config: { ...rawConfig, main: 'test/expiry-worker.ts' } }],
+    })
+
+    try {
+      const { url } = await expiring.listen()
+      const account = await signedInMember(url)
+      const walletId = randomId(16)
+      const token = randomId(32)
+      const peer = await joined(url, account, walletId, token)
+      const storage = await expiring.getWorker().getDurableObjectStorage('WALLETS', {
+        name: walletId,
+      })
+
+      peer.send({ type: 'post', body: 'first' })
+      await Promise.race([peer.waitFor(2), peer.closed])
+      // Check before another join could claim the wallet again.
+      expect(await storage.exec('SELECT 1 FROM claim')).toHaveLength(1)
+      const later = await joined(url, account, walletId, token)
+
+      expect(bodies(later)).toEqual(['first'])
+      expect(authorOf(later)).toBe(authorOf(peer))
+      expect(bodies(peer)).toEqual(['first'])
+      later.close()
+      peer.close()
+    } finally {
+      await expiring.close()
+    }
   })
 
   it('is kept for good once someone posts', async () => {

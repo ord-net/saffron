@@ -18,6 +18,8 @@ type TabWallets = {
 
 const storageKey = 'saffron-portal-opened-wallets'
 
+// Even if removal fails, the tab must ignore the old wallets until it writes a fresh list.
+let ignoreStoredWallets = false
 const invited = signal(storedWallets().invited)
 
 export function noteOpenedWallet(secret: string): string {
@@ -69,8 +71,9 @@ export async function leaveWallet(secret: string): Promise<void> {
 // The wallets a tab opened are the signed-in account's, so they go with its session: signed out
 // here, or ended by the relay, the next account to sign in on this tab opens none of them.
 function forgetOpenedWallets(): void {
-  sessionStorage.removeItem(storageKey)
+  ignoreStoredWallets = true
   invited.value = []
+  sessionStorage.removeItem(storageKey)
 }
 
 onSessionEnd(forgetOpenedWallets)
@@ -84,7 +87,9 @@ function setInvited(secrets: string[]): void {
 }
 
 function storedWallets(): TabWallets {
-  const stored: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
+  const stored: unknown = ignoreStoredWallets
+    ? null
+    : JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
   const account = currentSession.value?.account
 
   if (isTabWallets(stored) && (stored.account === null || stored.account === account)) return stored
@@ -115,4 +120,5 @@ function storeWallets(change: Partial<Pick<TabWallets, 'opened' | 'invited'>>): 
   const account = currentSession.value?.account ?? null
 
   sessionStorage.setItem(storageKey, JSON.stringify({ ...storedWallets(), ...change, account }))
+  ignoreStoredWallets = false
 }

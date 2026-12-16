@@ -8,22 +8,27 @@ import { errorMessage } from '../error-message'
 // page's place, or why it can't be read.
 export const pickedBackup = signal<BackupText | null>(null)
 export const backupProblem = signal<string | null>(null)
+let selection = 0
 
 // Its header has to read before a key is asked for.
 export async function pickBackup(file: File): Promise<void> {
   dropPickedBackup()
+  const picked = selection
 
   try {
     const contents = await file.text()
 
+    if (selection !== picked) return
+
     readBackupHeader(readEncryptedBackupText(contents))
     pickedBackup.value = { name: file.name, contents }
   } catch (caught) {
-    backupProblem.value = errorMessage(caught)
+    if (selection === picked) backupProblem.value = errorMessage(caught)
   }
 }
 
 export function dropPickedBackup(): void {
+  selection += 1
   pickedBackup.value = null
   backupProblem.value = null
 }

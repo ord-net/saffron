@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks'
+import { OperationError } from '../../../messaging/client'
 import type { ApprovalView, SiteSendChoice } from '../../../shared/approval-types'
 import { useSecrets } from '../../components/secret-fields'
 import { SendReview } from '../../components/send-review'
@@ -19,6 +20,7 @@ export function SendApproval({ view, actions }: { view: SendView; actions: Appro
     // Every listed path can make the send, so after a plain one, one that needs no secret.
     () => defaultPath(rows, ({ summary }) => summary.hashes.length === 0)?.pathIndex ?? null,
   )
+  const [pathFixed, setPathFixed] = useState(false)
   const [recipientChecked, setRecipientChecked] = useState(false)
   const send = view.sends.find((choice) => choice.pathIndex === pathIndex) ?? view.sends[0]
   const secrets = useSecrets(secretsPathOf(send))
@@ -38,12 +40,22 @@ export function SendApproval({ view, actions }: { view: SendView; actions: Appro
         )
       : null
 
-    await actions.approve(walletId, {
-      recipientChecked,
-      ledger: signatures,
-      pathIndex: send?.pathIndex ?? null,
-      preimages: secrets.preimages,
-    })
+    // Keep the attempted path on screen while sending. Once it may have gone out,
+    // even a refusal on a later attempt must leave that same transaction selected.
+    setPathFixed(true)
+    try {
+      await actions.approve(walletId, {
+        recipientChecked,
+        ledger: signatures,
+        pathIndex: send?.pathIndex ?? null,
+        preimages: secrets.preimages,
+      })
+    } catch (error) {
+      setPathFixed(
+        pathFixed || (error instanceof OperationError && error.code === 'broadcast-unknown'),
+      )
+      throw error
+    }
   }
 
   return (
@@ -59,7 +71,11 @@ export function SendApproval({ view, actions }: { view: SendView; actions: Appro
     >
       {rows.length > 0 && (
         <Section label="Spend with">
-          <SpendPathChoices rows={rows} selected={pathIndex} onSelect={setPathIndex} />
+          <SpendPathChoices
+            rows={rows}
+            selected={pathIndex}
+            onSelect={pathFixed ? null : setPathIndex}
+          />
         </Section>
       )}
       {secrets.fields}

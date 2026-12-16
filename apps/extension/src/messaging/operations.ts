@@ -272,7 +272,7 @@ export const activeWalletOperations: ReadonlySet<OperationName> = new Set([
   'wallet.sync',
 ])
 
-export type OperationErrorCode = 'locked' | 'wallet-changed'
+export type OperationErrorCode = 'locked' | 'wallet-changed' | 'broadcast-unknown'
 
 export type OperationRequest<Name extends OperationName = OperationName> = {
   version: typeof messageVersion

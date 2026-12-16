@@ -29,12 +29,6 @@ export function AppShell({ session, route, children }: AppShellProps) {
     setProblem(null)
   }, [route])
 
-  // The session ends in this browser at once, and this shell with it, so a sign-out the relay
-  // didn't hear has nobody left to tell.
-  function leave() {
-    signOut(session).catch(() => {})
-  }
-
   function forget(secret: string) {
     setProblem(null)
     leaveWallet(secret)
@@ -49,7 +43,12 @@ export function AppShell({ session, route, children }: AppShellProps) {
     <div class="min-h-dvh bg-canvas lg:flex">
       <VaultRail route={route} />
       <div class="flex min-w-0 flex-1 flex-col">
-        <TopBar session={session} route={route} onSignOut={leave} onForget={forget} />
+        <TopBar
+          session={session}
+          route={route}
+          onSignOut={() => signOut(session)}
+          onForget={forget}
+        />
         <main class="flex-1">
           <div class="mx-auto flex w-full max-w-[54rem] flex-col gap-7 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
             {problem && <Notice>{problem}</Notice>}

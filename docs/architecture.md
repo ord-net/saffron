@@ -351,7 +351,7 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
 - PRF output only unlocks the vault.
   It never derives signing keys.
 - **Showing a seed's phrase again.** Being unlocked isn't enough to see a seed wallet's words: the screen asks for the password or a passkey again, and asks for a passkey by itself as the unlock screen does.
-  The service worker opens the vault's envelope with what was given (`confirmIdentity`) and only then reads the wallet's sealed secret (`recoveryPhrase`).
+  The service worker opens the vault's envelope with what was given and checks the unlock methods again before reading the sealed secret (`withConfirmedIdentity` in `background/services/session.ts`, called by `recoveryPhrase`).
   The key that envelope opens must be the one the session holds, else it is refused (`otherKeyMessage`): whoever can write the stored record could add an envelope that opens with a password or passkey of their own, around a key of their own, and Saffron would stay unlocked beside it.
   It returns the words and whether the wallet has a BIP39 passphrase, never the passphrase; the screen says restoring needs it.
   The words stay in that screen's memory only, which popup memory doesn't keep.
@@ -367,13 +367,15 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
 
 - When creating a vault, the user picks a password or a passkey.
   Settings can set or change a password, add passkeys, and remove any method but the last.
-  Being unlocked isn't enough for any of those, as it isn't for a seed's phrase (above): a sheet asks for the password or a passkey again, and the service worker checks it before it changes the vault (`confirmIdentity`, first in `setPassword`, `addPasskey`, `removePasskey` and `removePassword` in `background/services/session.ts`).
+  Each change asks for the password or a passkey again, and the service worker checks it against the record it changes (`changeUnlockMethods` in `background/services/session.ts`).
   The check guards what Saffron's own screens can ask for, not the data key: session storage holds that key for every Saffron page while it is unlocked, so someone who can run code in one, with its developer tools say, needs no proof.
   Otherwise someone at an unlocked Saffron could set a password or add a passkey of their own, which shows the phrase and unlocks Saffron from then on.
   A removal takes a method that stays, a passkey to remove the password and the password or another passkey to remove a passkey, so what is left is known to work.
   Adding a passkey checks the password or passkey before the authenticator makes the new one (`vault.confirmIdentity`), so a wrong password leaves no passkey behind.
   Setting or changing a password wraps the same data key under a fresh Argon2id envelope (`setPassword` in `packages/vault`), wiping the session key copy afterwards and refusing to write if Saffron locked while Argon2id ran.
-  Every change to the unlock methods wipes the copies of the session key it decoded, whether it worked or failed: the one the check of who is there compares (`confirmIdentity`), and the one a new passkey or a removal reads the session with (`addPasskey`, `removePasskey`, `removePassword`).
+  An unlock, a change of unlock methods or a request to see a recovery phrase fails if another change to the unlock methods landed while Saffron was checking or wrapping the key.
+  The worker does that work outside the session queue so a lock can interrupt it, then checks the vault record in the same turn as it starts the session, writes the change or reads the phrase (`inCurrentVault`).
+  Each change wipes its copy of the session key whether it succeeds or fails.
   Known low: every other read that needs the session decodes a copy too, which nothing wipes (`requireSession`), so those wipes clear a change's own copies and not the service worker's memory of the key, which session storage holds anyway while Saffron is unlocked.
   Each passkey is named from what WebAuthn reports about the authenticator (**Touch ID**, **Windows Hello**, **This device**, **Security key**, **Phone or tablet**, or **Passkey**; `enrolledPasskeyLabel` in `ui/passkeys/labels.ts`) and listed under **Unlock methods** with its kind and enrollment date (`describePasskey`), while older placeholder labels (`Saffron wallet` and dated `Passkey` names) display as the OS's passkey wording instead.
   When only one method is set, Settings marks it **Active** instead of offering **Remove**, and when no passkey is enrolled yet, lists the passkey option as **Not set**.
@@ -399,11 +401,10 @@ When opening an older wallet, Saffron carries forward the receive addresses rese
   That history cache stays in memory and session storage.
   Locking removes everything there except the kept snapshots (section 13), the Wallets list's totals and the site documents (section 4): the popup's memory, paused sites and the addresses' last reads go with it.
   A send under review whose plan was still being stored when Saffron locked is removed again, secrets and all, and fails as locked, as a read of the wallet state or of a wallet's key that a lock crosses does (`watchForLock`).
-  A private key whose script type was still being read from the network when Saffron locked fails as locked too, so one given to a vault that was reset meanwhile is added to no vault opened since (`addPrivateKeyWallet`).
-  So does a new password or passkey whose copy of the vault's key was still being sealed when Saffron locked, so a reset meanwhile has no vault written back behind it (`setPassword`, `addPasskey`).
-  Known low: a request approved before a lock, whose key was read before it, still answers after it, as a signature or a portal sign-in does.
-  Known low: a reset while a key is being added can leave that key's sealed copy behind the clear, which no later vault opens.
-  Known low: two changes to the unlock methods under way together, as from two windows, can leave the first undone.
+  Wallet imports check for a lock before writing a secret or adding a record, so an import started before a reset never adds a wallet to a new vault.
+  A secret write already under way finishes before the lock (`saveWalletSecret` in `background/state/state-store.ts`).
+  A change to the unlock methods under way when Saffron locks either finishes before the lock or fails as locked, so a reset never gets the vault written back behind it.
+  Known low: a signature made with a key read before a lock can still be returned after it.
   Known low: a wallet's key and its record are two writes, so one that fails leaves a sealed key with no wallet beside it, after an import or a removal.
 - Each signing operation decrypts one key, signs, and wipes it from memory.
   No seed stays in the service worker's memory between calls.
@@ -1369,6 +1370,7 @@ Built in milestones 3, 4 and 6:
   Each task has its own page, with **Back** returning to the list.
   A key, search result, review or error that arrives after leaving its task or phrase stays off the next page, even if the user opens the same task again.
 - **Import.** Paste a descriptor, or a Saffron backup file's text to restore one; Saffron opens the backup with its seeds' keys (`openWithSeeds`: each seed's first ten BIP87 accounts and the BIP87 accounts the file names, on the network the build runs).
+  Adding a miniscript wallet checks that its parent seed is still there in the same update that adds the wallet and advances the seed's account counter.
   Any other text, a policy like `or(pk(A),and(pk(B),older(10)))` or a descriptor that doesn't start with `tr(` or `wsh(`, is refused with a message that points to the signing portal, where policies become wallets (`startsAsDescriptor` in `packages/miniscript`, which the portal's setup text uses too).
   Saffron refuses a wallet that:
   - has none of the seed's keys (it would be watch-only);
@@ -1533,7 +1535,7 @@ Built in milestones 3, 4 and 6:
     A broadcast of this transaction, or of one the window said it replaces, doesn't count.
     It signs the engine's digests with the seed's keys on the path and returns the signatures that `collectSignatures` verifies.
 - **Known lows.**
-  - Two imports running at once can both pass the duplicate check, and one whose seed is removed meanwhile is added with no seed to sign with.
+  - Two imports running at once can both pass the duplicate check.
     The account counter still ends past both (`addMiniscriptWallet`).
   - A seed key written with another fingerprint isn't seen as local, so the counter can later offer it again.
   - With nothing used yet, Saffron can issue payment index 19, receive index 20, which a cosigner wallet scanning receive 0 to 19 with a gap of 20 won't find until an earlier address is used.
@@ -1673,16 +1675,18 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The text (`signInText`) names the portal's origin, a random nonce and when it was written, and holds for five minutes.
   The relay checks it names its `PORTAL_ORIGIN`, is fresh, and its nonce unused, then the signature, keeps the nonce until the text expires (`signInExpiresAt`), and answers a session that lasts 30 days, which the portal keeps in `localStorage` with the account and list key.
   **Sign out** in the account's menu ends the session at the relay too, and a session the relay no longer knows sends the portal back to sign-in.
-  The browser forgets the session before the relay is asked to (`signOut`), so a tab closed while the relay is slow keeps nothing that holds it.
-  The request is sent with `keepalive`, so it reaches the relay though the tab closes first (`deleteSession`).
-  A session the relay never heard end stays good there until its 30 days pass, held by nothing, and the sign-in page says nothing of it.
+  The tab ends its session and clears the account's data before asking the relay to sign out (`signOut`).
+  The request uses `keepalive` so it can finish after the tab closes (`deleteSession`).
+  If browser storage refuses a removal, the other cleanups and the relay request still run, and the sign-in page warns that reopening the portal may show wallets.
+  The sign-in page shows **Waiting for the relay to confirm sign-out…** until the relay confirms or the request fails.
+  If the request fails, a warning replaces that message and says the session may still work at the relay until it expires.
   Every tab shares the browser's storage, so a tab whose session another tab signed out, or the relay ended there, ends it too and goes back to sign-in (`followOtherTabs` in `account/session.ts`).
   A sign-in in another tab leaves a tab's session as it is.
   A page the browser kept while its tab was at another site hears none of that, so when Back shows it again it keeps its session only while the browser's storage still holds that one, and goes back to sign-in otherwise (`pageshow`, in `followOtherTabs`).
   Known low: a tab hears of a sign-out as its session leaves the browser's storage, so one whose session another tab's sign-in has since replaced there isn't told when a third tab signs that session out, and keeps its wallets on screen until the relay refuses the session.
   A session past its 30 days, or a Saffron session without a master key fingerprint, is removed from `localStorage`, with its list key, when the portal next reads it (`storedSession`).
   Known low: the portal reads what it keeps in the browser's storage as the JSON it wrote, so a stored session, a list of Saffron's wallets or a tab's list of opened wallets that is no JSON there stops the page before it draws, until that entry is removed by hand.
-  Known low: a tab left open past its session's 30 days keeps its wallets on screen until the relay next checks the session, at an account request or a socket's join, and refuses it, and the tab ends it; a socket it joined before stays in its wallet until it closes (**Relay and hosting**), nobody signed that tab out, and it showed the same the day before.
+  Known low: a tab left open past its session's 30 days keeps its wallets on screen until the relay next checks the session on an account request, a socket's join or a post in a wallet it joined.
   Saffron's wallets, each with its invite link's secret and its backup, go with the session however it ends: signed out, ended by the relay, or found expired or gone when the page loads (`onSessionEnd`); only those a sign-in in another tab has kept since stay, for that sign-in.
   A tab writes a wallet's new invite link into the stored list only while that list is its own account's (`linkSaffronWallet`); once a sign-in in another tab has replaced it, or a sign-out removed it, the tab keeps the link in its own list alone, holding it to its wallet until the tab reloads, and never takes up another account's wallets.
   There's no account deletion yet.
@@ -1751,6 +1755,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   Opening a wallet's link adds it, once the user says so: any page can send a signed-in tab to an invite link, so for a wallet neither the list nor Saffron has, the page first says the link opens a wallet that isn't on the list, with **Open wallet** and **Not now**, and joins nothing at the relay until then (`noteInvitedWallet`, `awaitsInvite` and `acceptInvite` in `apps/portal/src/account/wallet-secrets.ts`, kept in the tab's `sessionStorage`, so a reload asks again).
   A wallet made, restored or set up from Saffron in this tab opens without asking.
   The wallets a tab opened go with its account's session, signed out there, ended by the relay (`onSessionEnd`), or found gone when the tab loads, so the next account to sign in on the tab opens none of them; a link opened before signing in is kept, as long as the tab isn't reloaded first.
+  If the browser can't remove the tab's wallets at sign-out, the tab ignores the old list until it writes a new one, so a pending invite can't lose its **Open wallet** prompt.
   The tab keeps them with the account that last wrote them and reads them as no other (`storedWallets` in `wallet-secrets.ts`), so a tab that loads as another account, signed in from another tab since, opens none of them either; a link opened before any sign-in names no account, and still waits for whoever signs in to open it.
   **Forget**, in the menu of the wallet whose page is open and once its row there asks, saying what brings the wallet back, takes it off, drops its secret from the tab and leaves its page, so only its invite link, which Saffron may keep, or its backup brings it back (`leaveWallet` in `apps/portal/src/account/wallet-secrets.ts`).
   Signing out, or any other end of the session, forgets the wallets opened in the tab too, and Saffron's wallets (**Accounts**, above).
@@ -1846,7 +1851,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The third has backup files (**Download backup**, **Download BSMS**) above a divider and, where available, wallet/device actions (**Save to Saffron**, **Register on Ledger**); **Continue to wallet** ends the list.
   When the keys build no wallet, as when the chain's tip can't be read, the setup says why above the list, with **Try again**, and the invite link, the keys and the policy, opened, stay in sight under it.
   Adding a key via **Use Saffron** passes the slot's member statement to `getMiniscriptKey`, sharing and proving membership in a single Saffron approval, for an account that signed in with Saffron, which is what makes Saffron trust the portal (`signedInWithSaffron`); an account that signed in another way shares the key alone and proves it after.
-  Known low: Saffron checks its list as a request starts, so one under way when its portal is taken off the list still answers, and a sign-in approved before puts the portal back on it.
+  Known low: a key proof or handoff already under way when the user removes a portal can still finish.
   Known low: the portal goes by how its account signed in, not by what Saffron trusts now, so an account still signed in with Saffron at a portal the user has since taken off Saffron's list (**Remove**) has **Use Saffron** refused with "Sign in with Saffron on this portal first" until it signs in again.
   The proof follows its key before the relay sends the key back, so the portal checks it against the key it just sent, and holds it until the log has that key in its slot (`proofPosting` in `events/wallet-events.ts`, `heldProofs` in `use-event-log.ts`): another member's key may reach the slot first, and a proof of the key that lost would be the account's one claim on that slot that is ever checked (**Members**).
   With another key there first the held proof is dropped, and the slot says that key reached it first.
@@ -1938,6 +1943,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   It shows no checksum, which a filed twin can match.
   **Restore wallet** there adds it under the backup's own name, as **Add wallet** on the same screen adds pasted text (section 9, Import), and is off for a wallet Saffron would refuse, with the reason.
 - **Opening a wallet from its backup.** A wallet can outlive what the relay keeps for it, on a relay that dropped the events an earlier version kept (**Relay** below) or one that started fresh, so **Open backup**, on the start page and in the menu of the account's wallets, sets the wallet up again under a new secret (`restoreWallet` and `restoredWallet` in `apps/portal/src/setup/restore.ts`).
+  Choosing another file, dismissing the selection or ending the session discards a pending file read and any error it returns (`pickBackup`).
   The portal holds no keys, so it reads the file's header, then asks for one of the wallet's keys: pasted as `[fingerprint/path]xpub` (a Saffron user copies theirs from the wallet's details), or **Use a Ledger**, which reads the device's key at BIP138's common paths for the network (accounts 0 to 9 of BIP87, BIP48's two scripts, BIP86, BIP84, BIP49 and BIP44, BIP87's first) and then at each path the file names, until one opens it; a file naming more paths than a Saffron wallet has keys is refused (`openWithKey` and `openWithLedger` in `apps/portal/src/setup/open-backup.ts`); a key that doesn't open it is refused.
   Saffron's **Share in portal** does the same with the backup and key Saffron hands over (`apps/portal/src/ui/pages/open-page.tsx`), unless the account's list already has the wallet, which it opens as listed instead.
   The key that opened the file is this account's, so the list remembers its slot as one this account added, and the proof card starts there; a wallet Saffron hands over has that key confirmed as it is set up, so no card shows (**Setup, keys and members** above).
@@ -2147,12 +2153,15 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The object keeps an ordered log in SQLite and uses the WebSocket Hibernation API.
   The portal sends `ping` every 30 seconds while a wallet is open, which the runtime answers with `pong` without waking the object (`keepAlive` in the protocol), so a member waiting for cosigners keeps the connection.
   A portal listener that throws ends the connection with its error, so the wallet doesn't go silent.
-  Protocol (`apps/relay/src/protocol.ts`, imported by the portal): the client sends `join {token, after, account, session}`, which the wallet's object checks with the account's object, and gets every stored `message {sequence, author, body}` after `after`, then `ready {author}` with its own account's author; `post {body}` stores the body with its author and sends it to every joined socket.
+  Protocol (`apps/relay/src/protocol.ts`, imported by the portal): the client sends `join {token, after, account, session}`, which the wallet's object checks with the account's object, and gets every stored `message {sequence, author, body}` after `after`, then `ready {author}` with its own account's author; `post {body}` stores the body with its author and sends it to each joined socket with a live session.
   The author is the first 16 bytes of HMAC-SHA256 over the account under a secret of 32 random bytes the wallet's object makes at its first join and keeps (`walletAuthor`), base64url: the same for an account throughout a wallet, and unlinkable across wallets, so members never see each other's account.
   The portal learns its own author from `ready` and works out none: no member can test a guessed account against an author, such as an address that paid the wallet, which an address account's ID holds.
   The first join claims the wallet by storing SHA-256 of the token; a join without a live session of its account, with any other token, a post before joining, a message it can't read, a body over 262,144 characters or a wallet's events over 8,388,608 characters in all, a body counting as 256 at the least, gets `error {message}` and the socket closes.
   Known low: the relay can't tell a token from the one a wallet's secret gives, so whoever knows the ID of a wallet nobody has joined, which only its secret gives, can claim it with another token and keep the link's holders out; a wallet is joined as it is created, and one a relay lost is set up again at a new link.
-  Known low: the session is checked when a socket joins and not at each post, so a socket that joined stays in the wallet after its account signs out or its session's 30 days pass, until it closes; it reads only what the wallet's link opens to any account that signs in, and what it posts still counts as its account's, which signs nothing (**Untrusted by design**, below).
+  Each joined socket keeps its account and the hash of its session in its attachment.
+  Before accepting a post or delivering it, the relay checks each distinct joined session with its account and closes sockets whose sessions expired or ended.
+  If a session check fails to answer, the relay tells the sender that it didn't save the post and closes the sender's socket.
+  Joins, posts and expiry run in order so each new member receives a concurrent post once, either in the history or live, and expiry can't delete the claim during a post.
   A wallet with a message is kept for good.
   A connection to a wallet with none sets an alarm `EMPTY_WALLET_SECONDS` (1 day) ahead unless one is set, and the first post clears it; when it fires on a wallet still empty, the object closes its sockets with `This link expired` and deletes its claim, so a wallet nobody posts in goes.
   The account API answers at the same origin over HTTP, with CORS for `PORTAL_ORIGIN` alone: `POST /accounts/<account>/sessions` signs in (`{text, signature}`, answered with `{session, expiresAt}`), `DELETE` there signs out, and `GET` and `PUT /accounts/<account>/wallets` read and write the sealed list (`{version, body}`; a `PUT` over a stale version gets 409 with the current list), each with `Authorization: Bearer <session>`.
@@ -2282,6 +2291,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   Every site hears it, whatever `reasonsFor` says: a site told the user rejected a payment that went out would ask for it again, and the message tells it nothing of the wallet, only that the user approved what it asked, as a txid would.
   A view loaded again after it, as after a lock, shows only that message, with nothing to approve, since a send's would build another transaction and pay twice.
   Approving again shows it too when the request has gone stale, where a stale request otherwise says to ask the site again (**Lost broadcasts** in section 7).
+  A miniscript send keeps the path first broadcast, since another path can spend different coins.
+  The window disables other paths while sending and keeps them disabled after a `broadcast-unknown` response from the service worker.
   The window holds a port of its own and sends on it every 20 seconds, so Chrome doesn't stop the service worker while the user reads.
 - **Pausing a site.** Every approval window's **Reject** button carries a dropdown menu with **Reject, and pause this site for a minute**, while loading too (`RejectButton` in `ui/pages/approve/reject-button.tsx`).
   While paused, its requests answer `4001` without opening a window.
@@ -2301,6 +2312,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   Any https site may ask to sign in, and in a development build an http one on localhost or 127.0.0.1 too (`canTrustPortal` in `config/portal.ts`).
   **Review sign-in** shows the full portal address, the wallet under **Sign in as**, and the miniscript wallets the portal will see for that choice.
   When several wallets can sign in, choosing another updates the list before approval.
+  Before handing over the sign-in, Saffron checks the chosen seed's wallet IDs and names against that list and refuses if Saffron locked while signing in.
+  Only a window that warned about trusting a new portal can add one to Settings, so a sign-in for an already trusted portal cannot put it back after removal.
   Above the buttons, the window explains that signing in opens the account where cosigners set up shared wallets and review payments.
   For a portal Saffron does not yet trust, the title is **Sign in to a new portal** and the window warns that signing in trusts it.
   Settings change one at a time, each over what the change before it wrote (`changeSettings`), so taking a portal off the list as another setting changes leaves it off.
@@ -2774,7 +2787,7 @@ How the snapshot works:
 - Locking removes the static set of non-surviving keys (`clearedOnLockKeys` in `shared/storage-keys.ts`) directly from session storage without reading kept snapshots, leaving snapshots, the Wallets list's totals, `siteDocuments` and `pendingAccountEvent` (section 5, Unlocked state).
   A page requests a snapshot from session storage only after `app.state`, an unlock or a wallet switch answers unlocked, and discards any in-flight read as soon as it observes a lock.
   Resetting Saffron clears both storage areas, once the writes under way have landed: a sync's state, then its snapshot, then its wallet's total, then a change to the settings (`resetVault` in `background/services/vault-reset.ts`), so none lands after the clear and leaves an erased wallet's balances behind, or Saffron's trusted portals and servers for the next vault to take.
-  Known low: a setting changed after the reset has waited for those, as by a portal sign-in approved just before it (section 5, Unlocked state), is written after the clear, over the built-in settings, so the next vault finds that portal trusted.
+  Known low: a setting changed after the reset has waited for settings writes can still land after the clear.
   The lock that ends a reset records the toolbar's state again (`shownLockState`, section 5), which says nothing of a wallet.
 - The popup marks its first paint once it has drawn a screen (`saffron:first-render`, made by `PopupApp`).
   A popup that opens again on a draft shows nothing until that screen's code has loaded, so it marks the paint that draws the screen, not the empty one before it (`loadingScreens` in `ui/components/lazy-screen.tsx` counts the screens still loading).

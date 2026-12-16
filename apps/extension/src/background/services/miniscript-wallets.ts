@@ -33,6 +33,7 @@ import { firstAddress } from './miniscript-addresses'
 import { analyzeWithoutCaching } from './miniscript-analysis'
 import { ensureMiniscriptEngine } from './miniscript-engine'
 import { withSeed } from './seed-access'
+import { requireSameSession, watchForLock } from './session'
 import { keyNamesFromParents, seedWalletNames } from './wallet-key-names'
 import { walletName } from './wallets'
 
@@ -65,6 +66,7 @@ export async function addMiniscriptWallet(options: MiniscriptImport): Promise<Wa
     throw new Error(notInviteLinkMessage)
   }
 
+  const lockedSince = watchForLock()
   const parent = await requireParent(options.parentWalletId)
   const networkName = buildNetwork()
   const network = networks[networkName]
@@ -122,31 +124,27 @@ export async function addMiniscriptWallet(options: MiniscriptImport): Promise<Wa
     ...localKeys.map((position) => accountOf(analysis, position, network) + 1),
   )
 
-  await updateWalletState((current) => ({
-    state: {
-      ...current,
-      wallets: [
-        ...current.wallets.map((wallet) =>
-          // The counter only grows, past whatever another wallet added meanwhile moved it to.
-          wallet.id === parent.id && wallet.kind === 'mnemonic'
-            ? {
-                ...wallet,
-                nextMiniscriptAccount: Math.max(wallet.nextMiniscriptAccount ?? 0, nextAccount),
-              }
-            : wallet,
-        ),
-        record,
-      ],
-      activeWalletId: record.id,
-    },
-    result: undefined,
-  }))
+  await updateWalletState((current) => {
+    requireSameSession(lockedSince)
+    const seed = parentIn(current, parent.id)
+
+    // The counter only grows, past whatever another wallet added meanwhile moved it to.
+    seed.nextMiniscriptAccount = Math.max(seed.nextMiniscriptAccount ?? 0, nextAccount)
+    current.wallets.push(record)
+    current.activeWalletId = record.id
+
+    return { state: current, result: undefined }
+  })
 
   return summarizeWallet(record)
 }
 
 export async function requireParent(walletId: string): Promise<MnemonicWalletRecord> {
-  const parent = (await loadWalletState()).wallets.find((wallet) => wallet.id === walletId)
+  return parentIn(await loadWalletState(), walletId)
+}
+
+function parentIn(state: WalletState, walletId: string): MnemonicWalletRecord {
+  const parent = state.wallets.find((wallet) => wallet.id === walletId)
 
   if (parent?.kind !== 'mnemonic') {
     throw new Error('A miniscript wallet belongs to a recovery phrase wallet')
