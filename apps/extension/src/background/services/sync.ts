@@ -71,7 +71,7 @@ import {
 } from './address-history'
 import { AddressScanObservations, routineObservations } from './address-scan-observations'
 import { type ChainClients, chainClients } from './chain-clients'
-import { onEndpointsChanged } from './endpoints'
+import { endpointGeneration, onEndpointsChanged } from './endpoints'
 import { loadInscriptionDetails } from './inscription-details'
 import { analyzeDescriptor } from './miniscript-analysis'
 import { pendingOutpoints, releaseReplacedSpends } from './pending-spends'
@@ -95,6 +95,7 @@ import { onWalletRemoved, requireActiveWallet } from './wallets'
 export type SyncResult = ChainTip & {
   walletId: string
   network: WalletNetwork
+  endpointGeneration: number
   syncedAt: number
   addresses: WalletAddresses
   used: UsedIndexes
@@ -143,7 +144,6 @@ const results = new Map<string, SyncResult>()
 const inFlight = new Map<string, RunningSync>()
 const invalidatedSync = new Error('The sync was invalidated.')
 let generation = 0
-let endpointGeneration = 0
 
 onLock(() => {
   invalidateSync()
@@ -152,7 +152,6 @@ onLock(() => {
 })
 onWalletRemoved(invalidateSync)
 onEndpointsChanged(() => {
-  endpointGeneration += 1
   invalidateSync()
   forgetLockStartTimes()
 })
@@ -406,10 +405,10 @@ export async function readWalletCoins(
 }
 
 export function protectedReadGuard(lockedSince: () => boolean): () => void {
-  const started = endpointGeneration
+  const started = endpointGeneration()
   return () => {
     requireSameSession(lockedSince)
-    if (started !== endpointGeneration)
+    if (started !== endpointGeneration())
       throw new ChainError('The chain servers changed. Try again.')
   }
 }
@@ -694,6 +693,7 @@ async function readWallet(
     result: {
       walletId: record.id,
       network: networkName,
+      endpointGeneration: endpointGeneration(),
       syncedAt: snapshot.syncedAt,
       tipHeight,
       tipMedianTime,

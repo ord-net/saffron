@@ -87,8 +87,10 @@ export async function setInscriptionAddresses(addresses: InscriptionAddresses): 
 export async function saveEndpoints(
   network: WalletNetwork,
   endpoints: ChainEndpoints | null,
+  beforeSave?: (current: Settings) => void,
 ): Promise<void> {
   await changeSettings((settings) => {
+    beforeSave?.(settings)
     const { [network]: _replaced, ...others } = settings.endpoints
 
     return { ...settings, endpoints: endpoints ? { ...others, [network]: endpoints } : others }

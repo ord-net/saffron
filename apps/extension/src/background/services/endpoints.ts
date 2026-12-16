@@ -13,11 +13,18 @@ import { forgetSnapshots } from '../state/snapshot-store'
 import { loadWalletState } from '../state/state-store'
 import { removeStorage } from '../storage/extension-storage'
 import { hostAccessMessage, removeUnusedHostAccess } from './host-access'
+import { requireSameSession, watchForLock } from './session'
 import { loadSettings, saveEndpoints } from './settings'
 
 export type EndpointsChange = { network: WalletNetwork; endpoints: ChainEndpoints | null }
 
 const changeListeners = new Set<() => void>()
+let latestSave = 0
+let generation = 0
+
+export function endpointGeneration(): number {
+  return generation
+}
 
 export function onEndpointsChanged(listener: () => void): void {
   changeListeners.add(listener)
@@ -32,6 +39,8 @@ export async function setEndpoints({
   if (network !== buildNetwork()) throw new Error("Saffron doesn't run that network")
 
   const custom = endpoints ? customEndpoints(network, endpoints) : null
+  const saving = ++latestSave
+  const lockedSince = watchForLock()
 
   if (custom) {
     if (!(await hasHostAccess(custom))) throw new Error(hostAccessMessage)
@@ -41,18 +50,18 @@ export async function setEndpoints({
     if (problems.length > 0) return { problems }
   }
 
-  const previous = endpointsFor(await loadSettings(), network)
   const walletIds = (await loadWalletState()).wallets.map((wallet) => wallet.id)
+  let changed = false
 
-  await saveEndpoints(network, custom)
+  // A slow health check must not undo a later choice or follow a reset into another vault.
+  await saveEndpoints(network, custom, (current) => {
+    requireSameSession(lockedSince)
+    if (saving !== latestSave) throw new Error('Another choice of chain servers replaced this one.')
+    changed = !sameEndpoints(endpointsFor(current, network), custom ?? defaultEndpoints[network])
+  })
 
-  const settings = await loadSettings()
-
-  if (!sameEndpoints(previous, endpointsFor(settings, network))) {
-    await forgetChainData(network, walletIds)
-  }
-
-  await removeUnusedHostAccess(settings)
+  if (changed) await forgetChainData(network, walletIds)
+  await removeUnusedHostAccess(await loadSettings())
 
   return { problems: [] }
 }
@@ -72,8 +81,9 @@ function sameEndpoints(first: ChainEndpoints, second: ChainEndpoints): boolean {
 
 // Nothing read from the old servers is shown, or used for the new ones, once the endpoints change.
 async function forgetChainData(network: WalletNetwork, walletIds: string[]): Promise<void> {
+  generation += 1
   for (const listener of changeListeners) listener()
 
-  await forgetSnapshots(walletIds)
+  await Promise.all([forgetSnapshots(walletIds), removeStorage('session', sessionKeys.pendingPlan)])
   await removeStorage('session', [sessionKeys.walletTotals(network), sessionKeys.addressScans])
 }

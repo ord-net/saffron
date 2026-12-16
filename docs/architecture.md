@@ -752,7 +752,10 @@ interface OrdClient {      // ord server, Accept: application/json
     Opened again, the popup is back on Settings with them, and Save finishes without asking.
     The side panel stays open while Chrome asks.
   - Custom endpoints are saved only once they pass the health check.
-    Saving them, or going back to the built-in ones, drops that network's snapshot and what the last sync kept in memory, so nothing read from the old servers is shown.
+    If the wallet locked or another save started during the check, the settings write refuses the old choice.
+    Changing either server drops the snapshot, the last sync, older pages of **Activity** and the popup's pending send.
+    A site's transaction review remembers which servers it started with (`endpointGeneration`), so a change even while the window loads prevents approval.
+    If a broadcast went unanswered, the warning that it may have gone out still takes precedence.
     The addresses' last reads stay: each cache names its Esplora, so a read of another server never uses them (**Address history** above).
     Known low: the address indexes a sync found used stay, since dropping them could hand an address out twice, so they rest on the old server's word: one that called far indexes used leaves Receive and change that far along, past where a restore from the seed looks.
 - **Privacy.** Saffron sends addresses and outpoints only, never xpubs.
@@ -2526,7 +2529,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   - No page on an ord server Saffron reads is answered.
     ord serves an inscription's own HTML from the server's origin (`/content`), with scripts allowed and no sandbox, so a page there can be any inscription's code, opened from a link on any site.
     Its Connect and Sign windows would name the server, Saffron's own built-in one included, and one approved connection would serve every inscription there.
-    So the service worker answers every call from such a page with `4100` (`ordServerFailure`), opens it no window, and records no document for it, so it hears no event (`isOrdServerPage` in `background/provider/provider-port.ts`).
+    So the service worker answers every call from such a page with `4100` (`ordServerFailure`), opens it no window, and records no document for it.
+    Before sending events it checks the current servers again (`isOrdServerPage` in `background/provider/site-documents.ts`), so even a page connected before its server was saved hears none.
     That holds for the build's built-in ord server and the custom one saved in its place (`ordServerUrls` in `config/network.ts`).
     A page is on a server when its scheme, host and port are the server's (`isServerOrigin` in `config/provider.ts`).
     A name with a dot after it is the same host, though another origin, and `localhost`, `127.0.0.1` and `[::1]` count as one host, since a server at one loopback name answers at each.
@@ -2534,8 +2538,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     An Esplora server at another host or port than the ord server's is answered, since it serves no inscription's code.
     Known, and accepted: an ord server Saffron doesn't read, such as ordinals.com for a wallet on the built-in one, is a site like any other, and its windows name it.
     So is a server on this computer that Saffron reads at a name that isn't a loopback one, when a page opens it at `localhost` or `127.0.0.1`.
-    A page that was open and connected when its server was saved as the custom ord server hears events until it navigates.
-    Its connection stays in **Connected sites** until the user removes it, and answers again once Saffron reads another ord server.
+    An existing connection to a custom ord server stays in **Connected sites** until the user removes it, and answers again once Saffron reads another ord server.
   - Neither storage area answers a content script.
     A content script runs in its page's renderer, so code that takes that renderer over can call whatever Chrome lets the content script call, and the bridge is in every page.
     Chrome opens `chrome.storage.local` to content scripts unless told otherwise, and it holds the sealed vault, wallet state, derived addresses and snapshots, and the settings in the clear (the servers, the trusted portals, the auto-lock time), which Saffron uses as it reads them.

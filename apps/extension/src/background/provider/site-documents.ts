@@ -1,11 +1,22 @@
 import type { ProviderEventName } from '@saffron/provider'
 import { type Browser, browser } from 'wxt/browser'
+import { ordServerUrls } from '../../config/network'
+import { isServerOrigin } from '../../config/provider'
 import type { SiteEvent } from '../../provider/provider-messages'
 import { sessionKeys } from '../../shared/storage-keys'
+import type { Settings } from '../../shared/wallet-types'
+import { endpointGeneration } from '../services/endpoints'
+import { loadSettings } from '../services/settings'
 import { readStorage, updateSession } from '../storage/extension-storage'
 
 type SiteDocument = { tabId: number; origin: string }
 type Documents = Record<string, SiteDocument>
+
+// Any inscription's code can run on ord's origin. Check before answering a request or sending
+// an event, since the page may have been open before the user chose this server.
+export function isOrdServerPage(origin: string, settings: Settings): boolean {
+  return ordServerUrls(settings).some((url) => isServerOrigin(origin, url))
+}
 
 // The pages that called Saffron, so events reach them. Chrome names each document, and a page
 // that navigates is a new one, so an event never reaches another site in the same tab. The
@@ -39,9 +50,15 @@ export async function emitToSites(
 ): Promise<void> {
   const gone: string[] = []
   const entries = Object.entries(await documents())
-  const origins = typeof audience === 'function' ? await audience() : audience
+  const servers = endpointGeneration()
+  const [origins, settings] = await Promise.all([
+    typeof audience === 'function' ? audience() : audience,
+    loadSettings(),
+  ])
+  if (servers !== endpointGeneration()) return
+
   const sends = entries
-    .filter(([, document]) => origins.has(document.origin))
+    .filter(([, { origin }]) => origins.has(origin) && !isOrdServerPage(origin, settings))
     .map(async ([documentId, { tabId, origin }]) => {
       const message: SiteEvent = { target: 'saffron-site-event', origin, event, values }
 

@@ -37,6 +37,7 @@ import { requireExternalContacts } from './address-book'
 import { ownAddressesForAccount } from './address-discovery'
 import { chainClients } from './chain-clients'
 import { lockedMeanwhileProblem, spendsLockedCoin } from './coin-control'
+import { endpointGeneration } from './endpoints'
 import { planCancel, planChild, planConsolidation, planSpeedUp } from './fee-bumps'
 import { inscriptionNamer } from './inscription-names'
 import { ledgerSignedTransaction, ledgerSigningRequest } from './ledger-signing'
@@ -59,7 +60,7 @@ import {
   planRefresh,
 } from './send-plans'
 import { reviewedRecipients, toSendPreview } from './send-preview'
-import { LockedError, requireSameSession, requireSession, watchForLock } from './session'
+import { requireSameSession, requireSession, watchForLock } from './session'
 import { coinKeys, wipeKeys } from './signing-keys'
 import { type ReviewPlace, StaleReviewError, staleError } from './stale-review'
 import { invalidateSync, readTransaction, recentSyncResult, type SyncResult } from './sync'
@@ -474,12 +475,16 @@ async function storePendingPlan(sync: SyncResult, toReview: PlanToReview): Promi
   const lockedSince = watchForLock()
 
   await requireSession()
+  // An endpoint change drops the stored plan. A review still being built must not put it back.
+  if (sync.endpointGeneration !== endpointGeneration())
+    throw staleError(expiredMessage, popupReview)
   await writeSession(sessionKeys.pendingPlan, encodeBigintJson(compact))
 
-  if (!lockedSince()) return preview
+  if (!lockedSince() && sync.endpointGeneration === endpointGeneration()) return preview
 
   await cancelSend()
-  throw new LockedError()
+  requireSameSession(lockedSince)
+  throw staleError(expiredMessage, popupReview)
 }
 
 // The plan as a review shows it, and as it is kept until confirmed.
