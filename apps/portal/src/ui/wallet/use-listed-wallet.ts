@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks'
-import { keepBackup, rememberWallet } from '../../account/wallet-list'
+import { rememberWallet, updateListedBackup } from '../../account/wallet-list'
 import type { BuiltWallet } from '../../setup/wallet-setup'
 import { errorMessage } from '../error-message'
 
@@ -20,7 +20,7 @@ export function useListedWallet(
   useEffect(() => {
     if (!backup) return
 
-    keepBackup(secret, backup).catch((caught: unknown) => setError(errorMessage(caught)))
+    updateListedBackup(secret, backup).catch((caught: unknown) => setError(errorMessage(caught)))
   }, [secret, backup])
 
   return error

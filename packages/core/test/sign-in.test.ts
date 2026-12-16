@@ -32,6 +32,20 @@ const saffron: PortalAccount = {
 }
 
 describe('sign-in text', () => {
+  it('keeps the sign-in format older wallets recognize when ending other sessions', () => {
+    const challenge = newSignInChallenge(origin, now, true)
+    const endingOthers = signInText(challenge)
+
+    expect(endingOthers.split('\n')).toEqual([
+      'Sign in to the Saffron portal',
+      '',
+      `Portal: ${origin} (sign out other sessions)`,
+      `Nonce: ${challenge.nonce}`,
+      `Issued: ${new Date(now).toISOString()}`,
+    ])
+    expect(parseSignInText(endingOthers)).toEqual(challenge)
+  })
+
   it('reads back exactly what it writes', () => {
     const challenge = parseSignInText(text)
 

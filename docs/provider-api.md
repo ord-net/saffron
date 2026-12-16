@@ -256,6 +256,7 @@ Signs `text` with the ordinals address's key and resolves to the signature in ba
 - `'bip322-simple'` is the BIP322 witness, for Taproot and native SegWit addresses.
 - `text` is at most 10,000 characters.
 - `text` that is the Saffron portal's sign-in text for another site, or a miniscript wallet's member statement, is refused with `-32602`.
+- A [marketplace challenge](#marketplace-packages) naming another host or port is refused with `-32602`.
 - A Ledger wallet signs `'ecdsa'` only, and a miniscript wallet answers `4200`.
 
 ### multiSignMessage

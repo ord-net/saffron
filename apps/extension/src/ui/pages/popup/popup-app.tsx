@@ -232,9 +232,9 @@ export function PopupApp({ remembers = true }: { remembers?: boolean }) {
   }, [ready, exists, unlocked, anyWallet, walletKind, hasInscriptions])
 
   useEffect(() => {
-    lockFailure.value = null
+    if (unlocked) lockFailure.value = null
     markFailure.value = null
-  }, [screen])
+  }, [screen, unlocked])
 
   if (loadError.value) {
     return (

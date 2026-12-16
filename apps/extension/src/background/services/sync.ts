@@ -374,6 +374,9 @@ async function syncWallet(
     result.snapshot,
     state.wallets.map((wallet) => wallet.id),
   )
+
+  if (syncGeneration !== generation) return result
+
   const stored = { ...result, snapshot }
 
   await recordWalletTotal(record.id, network, snapshot.balances.total)

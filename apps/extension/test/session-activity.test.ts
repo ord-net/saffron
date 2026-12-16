@@ -6,11 +6,13 @@ import { handlers } from '../src/background/handlers'
 import { createRouter } from '../src/background/router'
 import { clearClipboardAlarm } from '../src/background/services/clipboard'
 import {
+  LockedError,
   lock,
   lockIfIdle,
   onLock,
   recordActivity,
   recordOperationActivity,
+  requireSession,
 } from '../src/background/services/session'
 import {
   defaultAutoLockMinutes,
@@ -25,7 +27,7 @@ import {
   type OperationResponse,
 } from '../src/messaging/operations'
 import { clearedOnLockKeys, localKeys, sessionKeys, survivesLock } from '../src/shared/storage-keys'
-import { mnemonic, startWallet, vaultPassword } from './service-setup'
+import { mnemonic, restartServiceWorker, startWallet, vaultPassword } from './service-setup'
 
 const sessionStart = Date.UTC(2026, 9, 30, 12)
 const autoLockDeadline = sessionStart + defaultAutoLockMinutes * 60_000
@@ -230,6 +232,48 @@ describe('operations past the auto-lock deadline', () => {
     await expect(route('settings.setAutoLock', { minutes: 'never' })).resolves.toEqual({
       ok: true,
       result: null,
+    })
+  })
+})
+
+describe('when Chrome refuses to remove the session on lock', () => {
+  beforeEach(async () => {
+    await startWallet()
+    vi.spyOn(fakeBrowser.storage.session, 'remove').mockRejectedValueOnce(
+      new Error('Cannot remove'),
+    )
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('leaves no usable key for a restarted service worker', async () => {
+    await expect(lock()).rejects.toThrow('Cannot remove')
+    await restartServiceWorker()
+    const worker = await import('../src/background/services/session')
+    await expect(worker.recordOperationActivity('settings.setAutoLock')).rejects.toThrow(
+      worker.LockedError,
+    )
+    expect((await worker.vaultStatus()).unlocked).toBe(false)
+    await expect(worker.requireSession()).rejects.toThrow(worker.LockedError)
+  })
+
+  it('requires a fresh unlock even if Chrome also refuses to overwrite the key', async () => {
+    const locked = vi.fn()
+    onLock(locked)
+    vi.spyOn(fakeBrowser.storage.session, 'set').mockRejectedValueOnce(new Error('Cannot write'))
+    await expect(lock()).rejects.toThrow('Cannot remove')
+    expect(await route('app.state', null)).toMatchObject({
+      ok: true,
+      result: { vault: { unlocked: false }, wallets: [] },
+    })
+    expect(locked).toHaveBeenCalledOnce()
+    await expect(requireSession()).rejects.toThrow(LockedError)
+    expect(await route('settings.setAutoLock', { minutes: 'never' })).toEqual(lockedAnswer)
+    expect(await route('vault.unlock', { password: vaultPassword })).toMatchObject({
+      ok: true,
+      result: { vault: { unlocked: true } },
     })
   })
 })

@@ -34,7 +34,7 @@ export async function appState(): Promise<RemoteAppState> {
   ])
   const vaultRecord = parseVaultRecord(local[localKeys.vault])
   const settings = settingsFromStored(local[localKeys.settings] as Partial<Settings> | undefined)
-  const vault = vaultStatusFrom(vaultRecord, encodedDataKey !== null)
+  const vault = vaultStatusFrom(vaultRecord, encodedDataKey)
 
   if (!vault.unlocked || !vaultRecord || !encodedDataKey || lockedDuringRead()) {
     return lockedAppState(vault, settings)

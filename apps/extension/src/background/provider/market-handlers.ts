@@ -34,11 +34,6 @@ type MessageView = Extract<ApprovalView, { kind: 'sign-message' }>
 
 const changedPackageMessage = 'What this market package does changed while this window was open.'
 const roles = ['ordinals', 'payment'] as const
-const challengeTitles = ['Wallet verification', 'ORD.NET wallet verification']
-const timestamp = String.raw`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z`
-const noncePattern = /^Nonce: [0-9a-f]{32}$/
-const issuedPattern = new RegExp(`^Issued At: ${timestamp}$`)
-const expirationPattern = new RegExp(`^Expiration Time: ${timestamp}$`)
 
 function refuseMarketRequest(error: unknown): never {
   if (error instanceof ProviderError) throw new RequestProblem(error.message, error.code)
@@ -46,8 +41,6 @@ function refuseMarketRequest(error: unknown): never {
   throw siteProblemOf(error)
 }
 
-// The six lines a marketplace has an address sign to prove it: a title, the site's host, the
-// address, a nonce and the two times.
 function challenge(value: unknown, origin: string) {
   const { address, message } = optionsOf(value)
 
@@ -55,22 +48,7 @@ function challenge(value: unknown, origin: string) {
     throw invalidParams('Each market proof needs an address and its challenge.')
   }
 
-  messageOf({ text: message, type: 'bip322-simple' }, origin)
-
-  const [title = '', domain, signer, nonce = '', issued = '', expiration = '', ...rest] =
-    message.split('\n')
-
-  if (
-    rest.length > 0 ||
-    !challengeTitles.includes(title) ||
-    domain !== `Domain: ${new URL(origin).host.toLowerCase()}` ||
-    signer !== `Address: ${address}` ||
-    !noncePattern.test(nonce) ||
-    !issuedPattern.test(issued) ||
-    !expirationPattern.test(expiration)
-  ) {
-    throw invalidParams('A market proof must be the challenge for this site and address.')
-  }
+  messageOf({ text: message, type: 'bip322-simple' }, origin, address)
 
   return { address, message }
 }

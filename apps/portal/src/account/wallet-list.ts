@@ -116,14 +116,31 @@ function newEntry(secret: string, name: string, myKeys: MyKey[]): ListedWallet {
 export const anotherWalletMessage =
   'This link now opens a different wallet from the one kept for it.'
 
+export function keepBackup(secret: string, backup: WalletBackup, account?: string): Promise<void> {
+  return saveBackup(secret, backup, 'add', account)
+}
+
+// A key rename can reach a page after another browser forgot the wallet.
+export function updateListedBackup(secret: string, backup: WalletBackup): Promise<void> {
+  return saveBackup(secret, backup, 'skip')
+}
+
 // The list's copy follows the wallet's events in what members may change, its names. The wallet
 // itself, its network and descriptor, and the block it was made at, are the list's to keep: on a
 // relay that lost a wallet's events, whoever holds the link can set up another wallet under it, and
 // the copy is how the account tells its own apart. Before the list has a copy, the wallet Saffron
 // keeps the link for is the one it may take, and its block the one that stays.
-export function keepBackup(secret: string, backup: WalletBackup, account?: string): Promise<void> {
+function saveBackup(
+  secret: string,
+  backup: WalletBackup,
+  ifMissing: 'add' | 'skip',
+  account?: string,
+): Promise<void> {
   return changeList((wallets) => {
     const listed = wallets.find((wallet) => wallet.secret === secret)
+
+    if (!listed && ifMissing === 'skip') return wallets
+
     const kept = heldCopy(listed?.backup ?? null, secret)
 
     if (kept && !sameWallet(kept, backup)) throw new Error(anotherWalletMessage)

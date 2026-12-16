@@ -266,7 +266,7 @@ describe('signing messages', () => {
     ],
     [
       'the site disconnects',
-      () => disconnectActiveSite(origin),
+      async () => disconnectActiveSite((await requireActiveWallet()).id, origin),
       notConnectedMessage,
       { code: providerErrorCodes.unauthorized, message: notConnectedMessage },
     ],
@@ -338,7 +338,11 @@ describe('signing messages', () => {
   })
 
   it.each([
-    ['the site disconnects', () => disconnectActiveSite(origin), notConnectedMessage],
+    [
+      'the site disconnects',
+      async () => disconnectActiveSite((await requireActiveWallet()).id, origin),
+      notConnectedMessage,
+    ],
     ['the primary changes', () => chooseOrdinalsAddress({ index: 1 }), otherAccountMessage],
   ] as const)(
     'withholds a signature when %s during key derivation',
@@ -375,7 +379,7 @@ describe('signing messages', () => {
     await unlock(vaultPassword)
     expect(await approvalView(requestId)).toMatchObject({ kind: 'sign-message' })
 
-    await disconnectActiveSite('https://portal.example')
+    await disconnectActiveSite((await requireActiveWallet()).id, origin)
     await expect(
       approve(requestId, { walletId: (await requireActiveWallet()).id }),
     ).rejects.toThrow(disconnectedMessage)

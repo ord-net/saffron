@@ -12,6 +12,7 @@ import { LockedError, lock, unlock } from '../src/background/services/session'
 import { loadSettings } from '../src/background/services/settings'
 import { syncActiveWallet } from '../src/background/services/sync'
 import { walletAddresses } from '../src/background/services/wallet-addresses'
+import { cachedWalletTotals } from '../src/background/services/wallet-totals'
 import { requireActiveWallet } from '../src/background/services/wallets'
 import { hostPattern } from '../src/config/network'
 import { localKeys, sessionKeys } from '../src/shared/storage-keys'
@@ -356,6 +357,44 @@ describe('custom endpoints', () => {
 
     expect(await fakeBrowser.storage.session.get(snapshotKey)).toEqual({})
     expect(await fakeBrowser.storage.local.get([sealedKey, localKeys.derivedAddresses])).toEqual({})
+  })
+
+  it('drop a wallet total the old sync was still recording when the servers changed', async () => {
+    const wallet = await requireActiveWallet()
+    const snapshot = sessionKeys.snapshot(wallet.id, 'regtest')
+    const read = fakeBrowser.storage.session.get.bind(fakeBrowser.storage.session)
+    const recording = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+
+    chain.fund(await paymentAddress('receive', 0), 50_000n)
+    vi.spyOn(fakeBrowser.storage.session, 'get').mockImplementation(async (keys) => {
+      const result = await read(keys as never)
+      if (keys === sessionKeys.walletTotals('regtest')) {
+        recording.resolve()
+        await resume.promise
+      }
+      return result
+    })
+
+    const syncing = syncActiveWallet()
+    await recording.promise
+    const changing = switchServers()
+    await vi.waitFor(async () =>
+      expect(await fakeBrowser.storage.session.get(snapshot)).toEqual({}),
+    )
+
+    // The list must be empty until the new servers answer the fresh sync.
+    const tip = chain.hold('/blocks')
+    resume.resolve()
+    try {
+      await changing
+      await tip.held
+      expect(await cachedWalletTotals()).toEqual({})
+    } finally {
+      tip.release()
+      await syncing
+    }
+    expect(await cachedWalletTotals()).toEqual({ [wallet.id]: '50000' })
   })
 
   it('are asked for the history of an address a sync was reading from the old servers', async () => {

@@ -15,24 +15,29 @@ export const connection = signal<ConnectionState>({ status: 'checking', previous
 export async function refreshConnection(): Promise<void> {
   const current = connection.value
   const servers = checkedServers()
-
-  connection.value = {
+  const checking: ConnectionState = {
     status: 'checking',
     previous: current.status === 'ready' && current.servers === servers ? current.health : null,
   }
 
+  connection.value = checking
+
+  let result: ConnectionState
+
   try {
-    connection.value = {
+    result = {
       status: 'ready',
       health: await sendOperation('chain.health', null),
       servers,
     }
   } catch (error) {
-    connection.value = { status: 'failed', message: errorMessage(error) }
+    result = { status: 'failed', message: errorMessage(error) }
   }
+
+  if (connection.value === checking && servers === checkedServers()) connection.value = result
 }
 
-function checkedServers(): string | null {
+export function checkedServers(): string | null {
   const settings = appState.value?.settings
 
   if (!settings) return null

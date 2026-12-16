@@ -59,6 +59,7 @@ import {
   call,
   failureOf,
   heardAfterProblem,
+  lockAfterSigning,
   origin,
   page,
   rejectedInSaffron,
@@ -612,7 +613,7 @@ describe('signMiniscriptTransaction', () => {
     await again.catch(() => undefined)
   })
 
-  it('refuses to sign once the user locked a coin while the window was open', async () => {
+  it.each(['before approval', 'after signing'])('refuses a coin locked %s', async (when) => {
     const vault = await addVault(multisig)
     const coin = chain.fund(addressAt(vault, 'receive', 1), 50_000n)
     const answer = requestSignatures(await proposal(vault, [coin], 20_000n), vault.path)
@@ -620,7 +621,8 @@ describe('signMiniscriptTransaction', () => {
 
     expect(await approvalView(requestId)).toMatchObject({ problem: null })
 
-    await setOutpointLocked(coin, true)
+    if (when === 'before approval') await setOutpointLocked(coin, true)
+    else lockAfterSigning(coin)
 
     await expect(approve(requestId, { walletId: parentWalletId })).rejects.toThrow(
       lockedMeanwhileMessage,

@@ -35,6 +35,7 @@ import { loadWalletState, updateAccountState } from '../src/background/state/sta
 import { esploraUrl, externalAddress, type FakeChain, fakeInscriptionId } from './fake-chain'
 import {
   call,
+  callWbip,
   connect,
   failureOf,
   origin,
@@ -63,11 +64,15 @@ afterEach(() => {
   stopWatching()
 })
 
-function challenge(address: string, domain = new URL(origin).host) {
+function challenge(
+  address: string,
+  domain = new URL(origin).host,
+  title = 'ORD.NET wallet verification',
+) {
   return {
     address,
     message: [
-      'ORD.NET wallet verification',
+      title,
       `Domain: ${domain}`,
       `Address: ${address}`,
       `Nonce: ${'ab'.repeat(16)}`,
@@ -99,6 +104,36 @@ async function protectAtIndex20() {
 }
 
 describe('market account', () => {
+  it('refuses another host’s exact challenge before any native or WBIP approval', async () => {
+    await connect()
+    const address = await ordinalsAddress()
+    const foreign = challenge(address, 'elsewhere.example')
+    const otherPort = challenge(address, `${new URL(origin).host}:8443`, 'Wallet verification')
+    for (const ask of [
+      () => call('signMessage', { text: foreign.message, type: 'bip322-simple' }),
+      () => call('multiSignMessage', { messages: [{ text: 'Hi' }, { text: otherPort.message }] }),
+      () => callWbip('signMessage', otherPort),
+      () => callWbip('signMultipleMessages', [challenge(address), foreign]),
+    ]) {
+      await expect(ask()).rejects.toMatchObject({ code: providerErrorCodes.invalidParams })
+    }
+  })
+
+  it('signs this host’s challenge and ordinary text quoting another host’s challenge', async () => {
+    await connect()
+    const address = await ordinalsAddress()
+    const messages = [
+      challenge(address).message,
+      `${challenge(address, 'elsewhere.example').message}\nExample only`,
+    ].map((text) => ({ text, type: 'bip322-simple' }))
+    const answer = call('multiSignMessage', { messages })
+    const id = await waitingRequest(page.requests.length + 1)
+
+    expect(await approvalView(id)).toMatchObject({ kind: 'sign-message', messages })
+    await approve(id, { walletId: (await requireActiveWallet()).id })
+    expect(await answer).toHaveLength(2)
+  })
+
   it('keeps both proof keys stable when an ordinary receive rotates and signs both exact challenges in one approval', async () => {
     await connect()
     const first = await read()
@@ -132,12 +167,15 @@ describe('market account', () => {
         }),
       ).toBe(true)
     }
-    await expect(
-      call('signMarketMessages', {
-        ...pair,
-        payment: challenge(first.payment.address, 'elsewhere.example'),
-      }),
-    ).rejects.toMatchObject({ code: providerErrorCodes.invalidParams })
+    for (const payment of [
+      challenge(first.payment.address, 'elsewhere.example'),
+      { ...pair.payment, message: pair.ordinals.message },
+      { ...pair.payment, message: 'Hello' },
+    ]) {
+      await expect(call('signMarketMessages', { ...pair, payment })).rejects.toMatchObject({
+        code: providerErrorCodes.invalidParams,
+      })
+    }
   })
   it('requires a connection and a recovery phrase', async () => {
     expect((await failureOf(read())).code).toBe(providerErrorCodes.unauthorized)

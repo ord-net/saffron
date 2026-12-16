@@ -9,13 +9,12 @@ import {
 } from '@saffron/ui'
 import { useLayoutEffect, useState } from 'preact/hooks'
 import { hasCollectionsApi } from '../../../config/collections'
-import { endpointsFor } from '../../../config/network'
 import { type AutoLock, autoLockChoices } from '../../../shared/auto-lock'
 import type { Surface } from '../../../shared/surface'
 import { Screen } from '../../components/screen'
 import { lockNow } from '../../session/lock'
 import { addressBook, appState, errorMessage, perform, refreshAppState } from '../../stores/app'
-import { refreshConnection } from '../../stores/connection'
+import { checkedServers, refreshConnection } from '../../stores/connection'
 import { navigate } from '../../stores/navigation'
 import { type Palette, palettes, type Theme, themes } from '../../stores/stored-theme'
 import {
@@ -40,10 +39,11 @@ export function SettingsScreen() {
   const [error, setError] = useState<string | null>(null)
   const [resetOpen, setResetOpen] = useState(false)
   const settings = appState.value?.settings
+  const servers = checkedServers()
 
   useLayoutEffect(() => {
     refreshConnection()
-  }, [settings?.network])
+  }, [servers])
 
   async function apply(change: () => Promise<null>) {
     setError(null)
@@ -58,7 +58,6 @@ export function SettingsScreen() {
 
   if (!settings) return null
 
-  const endpoints = endpointsFor(settings, settings.network)
   const contactCount = addressBook.value.length
 
   return (
@@ -134,15 +133,12 @@ export function SettingsScreen() {
         </span>
       </button>
 
-      <ConnectedSites />
+      <ConnectedSites key={appState.value?.activeWalletId} />
 
       <PortalSettings settings={settings} />
 
       <SettingsSection title="Servers">
-        <EndpointSettings
-          key={`${settings.network} ${endpoints.esploraUrl} ${endpoints.ordUrl}`}
-          settings={settings}
-        />
+        <EndpointSettings key={servers} settings={settings} />
       </SettingsSection>
 
       <ConnectionCard />

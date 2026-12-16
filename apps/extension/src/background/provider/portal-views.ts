@@ -16,6 +16,7 @@ import { loadWalletState } from '../state/state-store'
 
 export async function signInView(
   origin: string,
+  signOutOthers: boolean,
 ): Promise<Extract<ApprovalView, { kind: 'portal-sign-in' }>> {
   const seeds = await signInSeeds(origin)
   const trusted = await isTrustedPortal(origin)
@@ -23,6 +24,7 @@ export async function signInView(
   return {
     kind: 'portal-sign-in',
     origin,
+    signOutOthers,
     trusted,
     seeds,
     problem: seeds.length ? null : noSeedMessage,

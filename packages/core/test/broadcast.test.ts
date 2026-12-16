@@ -57,6 +57,9 @@ describe('broadcast refusals', () => {
 
   it.each([
     ['no answer came', failure('Request timed out')],
+    ['a proxy returned a generic bad request', failure('HTTP 400: Bad Request', 400)],
+    ['the request timed out at a proxy', failure('HTTP 408: Request Timeout', 408)],
+    ['a proxy rate limited the request', failure('HTTP 429: Too Many Requests', 429)],
     ['a proxy answered with a server error', failure('HTTP 502: Bad Gateway', 502)],
   ])(
     'says a broadcast may have gone out when %s and Esplora doesn’t show it',

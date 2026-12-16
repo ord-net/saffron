@@ -1,11 +1,18 @@
 import { resolve } from 'node:path'
-import { expiredSignInMessage, signInWindowSeconds } from '@saffron/core'
+import {
+  expiredSignInMessage,
+  newSignInChallenge,
+  signInText,
+  signInWindowSeconds,
+  signSignIn,
+} from '@saffron/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createTestHarness } from 'wrangler'
 import {
   accountPath,
   maximumSignInRequestBytes,
   maximumWalletListRequestBytes,
+  type SignInAnswer,
   signInAgainMessage,
   usedSignInMessage,
   type WalletList,
@@ -69,6 +76,31 @@ describe('accounts', () => {
     const forged = await postSignIn(baseUrl, account, signInBody(stranger.privateKey))
 
     expect(await errorOf(forged)).toBe(wrongSignatureMessage)
+  })
+
+  it('ends only this account’s other sessions and only on a signed request', async () => {
+    const first = await signedInMember(baseUrl)
+    const other = await signedInMember(baseUrl)
+    const { account, privateKey } = first
+    const second = await postSignIn(baseUrl, account, signInBody(privateKey))
+    const previous = { ...first, ...((await second.json()) as SignInAnswer) }
+    const challenge = newSignInChallenge(portalOrigin, Date.now())
+    const text = signInText({ ...challenge, signOutOthers: true })
+    const ordinary = signSignIn(signInText(challenge), privateKey)
+
+    expect((await postSignIn(baseUrl, account, { text, signature: ordinary })).status).toBe(401)
+    expect((await walletsOf(first)).status).toBe(200)
+    expect((await walletsOf(previous)).status).toBe(200)
+
+    const signed = { text, signature: signSignIn(text, privateKey) }
+    const response = await postSignIn(baseUrl, account, signed)
+    const fresh = { ...first, ...((await response.json()) as SignInAnswer) }
+
+    expect((await walletsOf(first)).status).toBe(401)
+    expect((await walletsOf(previous)).status).toBe(401)
+    expect((await postSignIn(baseUrl, account, signed)).status).toBe(401)
+    expect((await walletsOf(fresh)).status).toBe(200)
+    expect((await walletsOf(other)).status).toBe(200)
   })
 
   it('refuses a sign-in for another portal, or past its window', async () => {

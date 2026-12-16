@@ -158,8 +158,14 @@ export async function signPsbtsForSite(
         const record = await requireActiveSite(walletId, network, origin)
         const reviewed = await recheckIncompleteAssets(record, shown.reviewed, shown.view)
         requireSameSession(lockedSince)
-        const signed = await signReviewedPsbts(record, network, reviewed, ledger, lockedSince)
-        await requireActiveSite(record.id, network, origin)
+        const { signed, committedInputs } = await signReviewedPsbts(
+          record,
+          network,
+          reviewed,
+          ledger,
+          lockedSince,
+        )
+        await requireActiveSite(record.id, network, origin, committedInputs)
         requireSameSession(lockedSince)
         requireServers()
         const answers: SignedForSite[] = []
@@ -180,6 +186,7 @@ export async function signPsbtsForSite(
             review,
             lockedSince,
             requireServers,
+            committedInputs,
           )
           answers.push({ psbt: text, txid })
         }

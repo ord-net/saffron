@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser'
 import { sessionKeys } from '../../shared/storage-keys'
 import { readStorageEntries, writeStorage } from '../storage/extension-storage'
+import { hasSessionKey } from './session'
 
 type LockState = 'locked' | 'unlocked'
 
@@ -27,7 +28,7 @@ async function show(): Promise<void> {
     sessionKeys.dataKey,
     sessionKeys.shownLockState,
   ])
-  const state: LockState = kept[sessionKeys.dataKey] === undefined ? 'locked' : 'unlocked'
+  const state: LockState = hasSessionKey(kept[sessionKeys.dataKey]) ? 'unlocked' : 'locked'
 
   if (kept[sessionKeys.shownLockState] === state) return
 

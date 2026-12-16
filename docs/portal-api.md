@@ -63,13 +63,15 @@ Settings → **Portals** lists them, picks the default one, and removes one (Saf
   The window shows where the coins go, the fee, what leaves the wallet, the path, the keys that sign, the txid and any mempool transactions it replaces.
   A window loaded again, as after Saffron locked, reads and checks again.
   Saffron signs only the plan the window showed last, after checking its locks again, and that no send of its own spent one of the plan's coins meanwhile, but for a transaction the window said this one replaces.
-  Before returning its signatures, Saffron reserves local Bitcoin receive addresses paid by the proposal.
+  Before returning its signatures, Saffron reserves local Bitcoin receive addresses paid by the proposal and checks the coin locks again.
   If the review expires after ten minutes, the user must reject the request and start a fresh review from the portal.
 
 - `signInToPortal({ challenge })` resolves to `{ account, signature, listKey, fingerprint, wallets }`, for a site Saffron can trust as a portal (any other gets `-32602`).
   Approving makes the sign-in and then trusts the site as a portal; the first time, the window is titled **Sign in to a new portal** and says what the portal may then ask for.
   If a trusted portal was removed or the list of wallets shown for the chosen seed changed, the window asks the user to reject the request and start sign-in again from the portal.
   `challenge` is the portal's sign-in text (`signInText` in `packages/core/src/messages/sign-in.ts`: the portal's origin, a nonce and the time it was written), which must name the calling origin and be at most 5 minutes old, when the window opens and again on approval.
+  To end other sessions for the same account, the portal sets `signOutOthers` when it makes the challenge.
+  The signed `Portal` line then ends in ` (sign out other sessions)` and the approval window says those sessions will end.
   The seed the user picks, the active wallet's own first, signs it with a key it makes for that origin alone (`portalKeys`, a hardened path no wallet uses, then HMAC with the origin), linked to none of its coins.
   `account` is `saffron-<x-only key in hex>`, `signature` a BIP340 signature in base64, `listKey` 32 bytes in base64url that seal the account's list of miniscript wallets (both keys are the same for the seed and origin every time), and `fingerprint` is the seed's 8-character lowercase master key fingerprint, shown in the approval window so the portal can label the signed-in wallet locally without sending it to the relay.
   `wallets` is the seed's miniscript wallets that are at this portal or at none yet, `{ walletId, name, network, inviteLink, backup }`, with `inviteLink` the one Saffron keeps for each or null; the window names them under **Miniscript wallets the portal sees**.

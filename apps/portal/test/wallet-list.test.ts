@@ -17,6 +17,7 @@ import {
   rememberMyKey,
   rememberWallet,
   sameWallet,
+  updateListedBackup,
   walletList,
   walletListState,
 } from '../src/account/wallet-list'
@@ -213,7 +214,7 @@ describe('the wallet list', () => {
     localStorage.clear()
     await loadWalletList(addressSession)
     await keepBackup(vault, backup)
-    await keepBackup(vault, renamed)
+    await updateListedBackup(vault, renamed)
 
     expect(walletList.value[0]?.backup).toEqual(renamed)
     expect(sameWallet(renamed, backup)).toBe(true)
@@ -379,6 +380,19 @@ describe('the wallet list', () => {
       { secret: treasury, name: 'Treasury', myKeys: [], backup: null },
     ])
     await expect(openJson(await listKey(), 'saffron-other', body ?? '')).rejects.toThrow()
+  })
+
+  it('keeps a slot rename from bringing back a wallet forgotten in another browser', async () => {
+    const forgotten = await vaultList(3)
+    const relay = relayList((list) => (list.version === 2 ? forgotten : list))
+
+    await loadWalletList(saffronSession)
+    await rememberWallet(vault, 'Vault')
+    await keepBackup(treasury, treasuryBackup)
+    await updateListedBackup(treasury, { ...treasuryBackup, keyNames: ['Alice', 'Bob'] })
+
+    expect(walletList.value.map((wallet) => wallet.secret)).toEqual([vault])
+    expect(relay()).toEqual(forgotten)
   })
 
   it('writes once more over a list another browser wrote, and gives up after a second', async () => {

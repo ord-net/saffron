@@ -51,7 +51,7 @@ export function ConnectedSites() {
               <span class="min-w-0 break-all">{site}</span>
               <button
                 type="button"
-                onClick={() => run(() => perform('sites.disconnect', { origin: site }))}
+                onClick={() => run(() => perform('sites.disconnect', { walletId, origin: site }))}
                 aria-label={`Disconnect ${site}`}
                 class="text-xs font-semibold text-content-muted hover:text-danger"
               >

@@ -29,7 +29,7 @@ export const portalHandlers: Record<keyof PortalRequests, ProviderHandler> = {
   signInToPortal: async (origin, params, requesterGone) => {
     requirePortalCandidate(origin)
 
-    const text = signInTextOf(origin, params)
+    const { text, signOutOthers } = signInTextOf(origin, params)
     let shown: Awaited<ReturnType<typeof signInView>> | null = null
 
     return requestApproval(
@@ -38,7 +38,7 @@ export const portalHandlers: Record<keyof PortalRequests, ProviderHandler> = {
         reasonsFor: 'trusted portals',
         viewKind: 'portal-sign-in',
         view: async () => {
-          shown = await signInView(origin)
+          shown = await signInView(origin, signOutOthers)
           return shown
         },
         // The window may stay open past the sign-in's window, so it is checked again.
@@ -129,7 +129,7 @@ export const portalHandlers: Record<keyof PortalRequests, ProviderHandler> = {
   },
 }
 
-function signInTextOf(origin: string, params: unknown): string {
+function signInTextOf(origin: string, params: unknown) {
   const { challenge } = optionsOf(params)
   const parsed =
     typeof challenge === 'string' && challenge.length <= maximumPortalTextLength
@@ -142,7 +142,7 @@ function signInTextOf(origin: string, params: unknown): string {
 
   if (problem) throw invalidParams(problem)
 
-  return challenge as string
+  return { text: challenge as string, signOutOthers: parsed.signOutOthers }
 }
 
 function walletIdOf(params: unknown): string {

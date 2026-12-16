@@ -139,7 +139,9 @@ A method that is neither here nor in [portal-api.md](portal-api.md), such as `in
 `sendInscription` sends the inscription's coin whole, with its postage, as an inscription's own **Send** does.
 The window refuses (`-32602`) an inscription Send wouldn't move, and one whose coin the user locked, which only the user's own **Send** moves.
 
-**A broadcast that may have gone out.** When the server didn't answer a broadcast, or answered with a server error, and Esplora doesn't show the transaction yet, the window says so, and approving again sends the same transaction.
+**A broadcast that may have gone out.** When the server neither confirms a broadcast nor returns a node refusal and Esplora doesn't show the transaction, the window warns that it may have gone out.
+This includes HTTP timeouts and rate limits.
+Approving again sends the same transaction.
 For a miniscript wallet, the window keeps the attempted spend path selected and disables the other paths after that warning.
 Once that window closes or is rejected, the site hears `-1005`, never `4001`.
 
@@ -159,6 +161,7 @@ If another address becomes primary, including when a reorg puts the shown addres
 - Text that is a portal's sign-in text for another origin than the calling site's, or a miniscript wallet's member statement, answers `-32602` before the window opens.
   A portal takes either, signed, as the user's own word to it, and `signInToPortal` and `proveMiniscriptKey` sign them ([portal-api.md](portal-api.md)).
   A site's own sign-in text signs like any message.
+- A six-line [marketplace challenge](#marketplace-identity-and-packages) for another host or port answers `-32602` before the window opens, including through WBIP.
 - `multiSignMessage` takes 1 to 20 messages, shown and signed in one window, in order.
 
 ### Marketplace identity and packages
@@ -300,7 +303,7 @@ Risks appear before signing. An invalid transaction, a request outside the walle
   Before signing, Saffron rechecks unindexed wallet inputs, including those signed earlier, and incomplete inscription data it fetched for other inputs.
   A changed review requires a fresh approval.
   User-locked inputs remain unavailable, and miniscript wallets use their own signing methods.
-  Locks are checked again on approval.
+  Saffron checks locks on approval, before releasing signatures and again before broadcasting a transaction it just signed.
 - **Its own fields.** Saffron writes its inputs' fields itself from its read (the coin, a Legacy coin's funding transaction, and the redeem script or Taproot internal key).
   It preserves the sequence, PSBTv2 lock times and opaque metadata, respects the requested sighash and refuses an input whose `witnessUtxo` claims another coin.
 - **What the signature commits to.** A site can request `ALL`, `SINGLE` or `NONE`, with or without `ANYONECANPAY`, or `DEFAULT` for Taproot.
@@ -382,7 +385,7 @@ Saffron puts the device's signatures into the transaction it reviewed, never a P
   A change to what the window showed requires a fresh approval.
   An output with no address shows its whole script in hex, as in the Sign PSBT window.
 - A transaction spending a coin another transaction already spent is refused with `-32602`, so a site can't replace the user's own send; the same transaction pushed again isn't.
-- A push the server didn't answer, or answered with a server error, while Esplora doesn't show the transaction yet, answers `-1005` once the Broadcast window closes or the user rejects it.
+- A push whose outcome is still unknown after checking Esplora answers `-1005` once the Broadcast window closes or the user rejects it.
   Pushing the same transaction again is safe.
 
 ## WBIP request interface
@@ -480,4 +483,4 @@ Dismissing the window returns the standard `4001` rejection even to a trusted po
 | -1002 | Asset at risk: an inscription on one of the wallet's coins would be burned as fee or split across outputs |
 | -1003 | Saffron couldn't read the chain, or indexer data a send, a PSBT review or a broadcast needs is stale or unavailable, or the node refused a broadcast in words Saffron doesn't know. The message is always the same and gives no reason |
 | -1004 | Saffron is locked. Reads answer it rather than opening a window, and so does a send, PSBT or broadcast when Saffron locked while it read the chain |
-| -1005 | A broadcast may have gone out: the server didn't answer it, or answered with a server error, and Esplora doesn't show the transaction yet. A send, a push or a `signPsbt` with `broadcast` answers it, never `4001`. Pushing the same transaction again is safe; building the payment again may pay twice, so check first ([developers.md](developers.md#handle-errors)) |
+| -1005 | A broadcast may have gone out and Esplora doesn't show the transaction yet. A send, a push or a `signPsbt` with `broadcast` answers it, never `4001`. Pushing the same transaction again is safe; building the payment again may pay twice, so check first ([developers.md](developers.md#handle-errors)) |

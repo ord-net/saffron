@@ -15,27 +15,40 @@ export const signInFirstMessage = 'Sign in first.'
 const storageKey = 'saffron-portal-session'
 const listKeyPattern = /^[A-Za-z0-9_-]{43}$/
 
-// The signed-in account, kept in this browser until it signs out or the relay ends the session.
+// The signed-in account, kept until sign-out, expiry or revocation by the relay.
 export const currentSession = signal<PortalSession | null>(storedSession())
 
 type SignOutStatus = { browserFailed: boolean; relay: 'pending' | 'failed' | null }
 export const signOutStatus = signal<SignOutStatus | null>(null)
 
-export function signedInSession(): PortalSession {
-  if (!currentSession.value) throw new Error(signInFirstMessage)
+// A suspended tab can resume work before its timer runs.
+function liveSession(): PortalSession | null {
+  const session = currentSession.value
 
-  return currentSession.value
+  if (!session || session.expiresAt > Date.now()) return session
+
+  endSession(session)
+
+  return null
+}
+
+export function signedInSession(): PortalSession {
+  const session = liveSession()
+
+  if (!session) throw new Error(signInFirstMessage)
+
+  return session
 }
 
 // Work that takes a while goes by the session that asked for it, and shows what it made only to
 // that session: the tab may be signed out, or signed in as another account, by the time it ends.
 export function requireStillSignedIn(session: PortalSession): void {
-  if (currentSession.value?.session !== session.session) throw new Error(signInFirstMessage)
+  if (signedInSession().session !== session.session) throw new Error(signInFirstMessage)
 }
 
 // Signing in with Saffron is what makes Saffron trust this portal.
 export function signedInWithSaffron(): boolean {
-  const session = currentSession.value
+  const session = liveSession()
 
   return session !== null && parseAccountId(session.account)?.kind === 'saffron'
 }
@@ -85,10 +98,27 @@ export function endSession(
 }
 
 // Every tab shares this browser's storage, so a session another tab signed out, or the relay ended
-// there, ends in this tab too. A sign-in in another tab leaves this tab's session as it is: both
-// stay good at the relay. A page the browser kept while its tab was at another site hears none of
+// there, ends in this tab too. A sign-in in another tab doesn't switch accounts here.
+// A page the browser kept while its tab was at another site hears none of
 // that, so shown again on Back it keeps its session only while the storage still holds that one.
 export function followOtherTabs(): void {
+  // A relay session lasts longer than the largest delay setTimeout takes, in milliseconds.
+  const maximumDelay = 2_147_483_647
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  function checkExpiry(): void {
+    clearTimeout(timer)
+
+    const session = liveSession()
+
+    if (!session) return
+
+    timer = setTimeout(checkExpiry, Math.min(session.expiresAt - Date.now(), maximumDelay))
+  }
+
+  currentSession.subscribe(checkExpiry)
+  document.addEventListener('visibilitychange', checkExpiry)
+  window.addEventListener('focus', checkExpiry)
   window.addEventListener('storage', (event) => {
     if (event.key === storageKey && event.newValue === null) endRemovedSession(event.oldValue)
   })

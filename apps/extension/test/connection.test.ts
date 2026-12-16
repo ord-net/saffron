@@ -4,6 +4,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser'
 import type { ChainHealthResult } from '../src/messaging/operations'
 import type { AppState } from '../src/shared/wallet-types'
 import { ConnectionCard } from '../src/ui/pages/popup/connection-card'
+import { SettingsScreen } from '../src/ui/pages/popup/settings-screen'
 import { appState } from '../src/ui/stores/app'
 import { connection, refreshConnection } from '../src/ui/stores/connection'
 import { type HeldRequest, screen, serve, settle, show, walletState } from './popup-render'
@@ -34,7 +35,7 @@ async function checkAgain(): Promise<void> {
   await settle()
 }
 
-describe('the chain connection card', () => {
+describe('connections in Settings', () => {
   beforeEach(async () => {
     fakeBrowser.reset()
     appState.value = walletState()
@@ -56,6 +57,51 @@ describe('the chain connection card', () => {
     expect(held).toHaveLength(1)
     expect(screen().textContent).toContain('812')
     expect(screen().textContent).toContain('ord is 2 blocks behind Esplora')
+  })
+
+  it('checks the new servers when Settings learns they changed', async () => {
+    await show(h(SettingsScreen, {}))
+    await settle()
+    appState.value = withServers('http://127.0.0.1:3003')
+    await settle()
+
+    expect(held.filter(({ request }) => request.operation === 'chain.health')).toHaveLength(2)
+    expect(screen().textContent).not.toContain('812')
+  })
+
+  it("hides the previous wallet's Disconnect buttons while loading the next list", async () => {
+    await show(h(SettingsScreen, {}))
+    await settle()
+    const lists = () => held.filter(({ request }) => request.operation === 'sites.list')
+    lists()[0]?.respond({ ok: true, result: ['https://site.example'] })
+    await settle()
+    expect(screen().textContent).toContain('https://site.example')
+
+    appState.value = { ...walletState(), activeWalletId: 'second' }
+    await settle()
+    expect(lists().at(-1)?.request.shownWalletId).toBe('second')
+    expect(screen().textContent).not.toContain('https://site.example')
+  })
+
+  it.each([
+    { ok: true, result: health },
+    { ok: false, error: 'Old servers unavailable' },
+  ] as const)('ignores a late health check from the old servers (ok=$ok)', async (reply) => {
+    await show(h(ConnectionCard, {}))
+    await checkAgain()
+    appState.value = withServers('http://127.0.0.1:3003')
+    await checkAgain()
+
+    held[1]?.respond({
+      ok: true,
+      result: { ...health, esploraHeight: 940, ordHeight: 940, problems: [] },
+    })
+    await settle()
+    held[0]?.respond(reply)
+    await settle()
+
+    expect(screen().textContent).toContain('Connected')
+    expect(screen().textContent).toContain('940')
   })
 
   it.each([

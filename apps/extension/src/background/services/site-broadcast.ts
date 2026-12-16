@@ -193,6 +193,7 @@ export async function broadcastForSite(
   review: BroadcastReview,
   lockedSince: () => boolean,
   requireServers: () => void,
+  committedInputs?: readonly string[], // only for WBIP's sign and broadcast
 ): Promise<string> {
   const scope = { walletId, network }
   const { esplora } = await chainClients(network)
@@ -201,7 +202,7 @@ export async function broadcastForSite(
 
   requireServers()
   await reserveLocalPayouts(network, review.outputs, lockedSince)
-  await requireActiveSite(walletId, network, origin)
+  await requireActiveSite(walletId, network, origin, committedInputs)
   requireSameSession(lockedSince)
   requireServers()
   await broadcastTransaction(

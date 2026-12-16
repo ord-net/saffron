@@ -52,6 +52,7 @@ const lockListeners = new Set<() => void>()
 const unlockListeners = new Set<() => void>()
 let lockCount = 0
 let locksUnderWay = 0
+let cleanupFailed = false
 let sessionTurn: Promise<unknown> = Promise.resolve()
 let cachedCryptoKey: { encoded: string; key: Promise<CryptoKey> } | null = null
 
@@ -66,12 +67,16 @@ export function parseVaultRecord(record: unknown): VaultRecord | null {
   return record
 }
 
-export function vaultStatusFrom(record: VaultRecord | null, unlocked: boolean): VaultStatus {
+export function hasSessionKey(encoded: unknown): encoded is string {
+  return locksUnderWay === 0 && !cleanupFailed && typeof encoded === 'string' && encoded.length > 0
+}
+
+export function vaultStatusFrom(record: VaultRecord | null, encoded: string | null): VaultStatus {
   if (!record) return { exists: false, unlocked: false, hasPassword: false, passkeys: [] }
 
   return {
     exists: true,
-    unlocked,
+    unlocked: hasSessionKey(encoded),
     hasPassword: record.password !== null,
     passkeys: record.passkeys.map((passkey) => ({
       credentialId: passkey.credentialId,
@@ -83,7 +88,6 @@ export function vaultStatusFrom(record: VaultRecord | null, unlocked: boolean): 
 }
 
 function cryptoKeyFor(encoded: string, dataKey: Uint8Array): Promise<CryptoKey> {
-  if (locksUnderWay > 0) return importDataKey(dataKey)
   if (cachedCryptoKey?.encoded === encoded) return cachedCryptoKey.key
 
   const key = importDataKey(dataKey).catch((error: unknown) => {
@@ -149,7 +153,7 @@ export async function vaultStatus(): Promise<VaultStatus> {
     readStorage<string>('session', sessionKeys.dataKey),
   ])
 
-  return vaultStatusFrom(record, dataKey !== null)
+  return vaultStatusFrom(record, dataKey)
 }
 
 export async function createVault(password: string): Promise<void> {
@@ -342,6 +346,7 @@ async function activateSession(dataKey: Uint8Array): Promise<void> {
     [sessionKeys.lastActivityAt]: Date.now(),
     [sessionKeys.dataKey]: encoded,
   })
+  cleanupFailed = false
   cachedCryptoKey = null
 
   for (const listener of unlockListeners) listener()
@@ -357,13 +362,17 @@ export function lock(): Promise<void> {
   return inSessionTurn(async () => {
     try {
       await removeStorage('session', clearedOnLockKeys)
+    } catch (error) {
+      // Revoke the key here even if Chrome refuses to overwrite it for the next worker.
+      cleanupFailed = true
+      await writeStorage('session', sessionKeys.dataKey, null).catch(() => undefined)
+      throw error
     } finally {
       cachedCryptoKey = null
       locksUnderWay -= 1
       lockCount += 1
+      for (const listener of lockListeners) listener()
     }
-
-    for (const listener of lockListeners) listener()
   })
 }
 
@@ -378,7 +387,7 @@ async function unlockedRecord(): Promise<{ record: VaultRecord; session: Unlocke
     loadVaultRecord(),
   ])
 
-  if (!encoded || !record || lockCount !== locksBefore) throw new LockedError()
+  if (!hasSessionKey(encoded) || !record || lockCount !== locksBefore) throw new LockedError()
 
   return { record, session: sessionFromStored(record.vaultId, encoded) }
 }
@@ -450,7 +459,7 @@ async function sessionClock(): Promise<'locked' | 'running' | 'expired'> {
   ])
   const lastActivityAt = kept[sessionKeys.lastActivityAt]
 
-  if (kept[sessionKeys.dataKey] === undefined) return 'locked'
+  if (!hasSessionKey(kept[sessionKeys.dataKey])) return 'locked'
   if (typeof lastActivityAt !== 'number') return 'expired'
   if (autoLockMinutes === 'never') return 'running'
 
