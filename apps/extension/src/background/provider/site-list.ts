@@ -1,3 +1,4 @@
+import { buildNetwork } from '../../config/network'
 import { activeSite, disconnectSite } from './connections'
 import { announceDisconnect } from './site-events'
 
@@ -6,11 +7,7 @@ export async function connectedSites(): Promise<string[]> {
   return (await activeSite()).sites
 }
 
-export async function disconnectActiveSite(origin: string): Promise<void> {
-  const { record, network } = await activeSite()
-
-  if (!record) throw new Error('Add a wallet first')
-
-  await disconnectSite(record.id, network, origin)
+export async function disconnectActiveSite(walletId: string, origin: string): Promise<void> {
+  await disconnectSite(walletId, buildNetwork(), origin, 'active')
   await announceDisconnect(origin)
 }

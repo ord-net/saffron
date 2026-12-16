@@ -10,6 +10,7 @@ import { recordDocument, tabClosed } from '../src/background/provider/site-docum
 import { announceSyncedPrimary, announcingChanges } from '../src/background/provider/site-events'
 import { chainFailure } from '../src/background/provider/site-failures'
 import { connectedSites, disconnectActiveSite } from '../src/background/provider/site-list'
+import { createRouter } from '../src/background/router'
 import { withChosenOrdinalsAddress } from '../src/background/services/ordinals-addresses'
 import { chooseOrdinalsAddress, newOrdinalsAddress } from '../src/background/services/receive'
 import { lock, unlock } from '../src/background/services/session'
@@ -27,6 +28,7 @@ import {
   selectWallet,
 } from '../src/background/services/wallets'
 import { updateAccountState } from '../src/background/state/state-store'
+import { messageVersion, type OperationResponse } from '../src/messaging/operations'
 import { sessionKeys } from '../src/shared/storage-keys'
 import type { FakeChain } from './fake-chain'
 import { esploraUrl, fakeInscriptionId, ordUrl } from './fake-chain'
@@ -225,7 +227,7 @@ describe('connecting', () => {
     expect(await approvalView(requestId)).toMatchObject({ kind: 'connect', account: null })
 
     const walletId = (await requireActiveWallet()).id
-    await disconnectActiveSite(origin)
+    await disconnectActiveSite(walletId, origin)
     await approve(requestId, { walletId, existingConnectionOnly: true })
     expect(await answer).toMatchObject({ code: providerErrorCodes.unauthorized })
     expect(await connectedSites()).toEqual([])
@@ -233,11 +235,16 @@ describe('connecting', () => {
   })
 
   it('disconnects a site from every wallet, and tells its pages', async () => {
+    const first = await requireActiveWallet()
+    await connect()
+    await addSecondWallet()
     await connect()
     await recordDocument({ id: 'saffron', documentId: 'document', tab: { id: 7 } } as never, origin)
 
     await call('disconnect', {})
 
+    expect(await call('getAccounts', {})).toEqual([])
+    await selectWallet(first.id)
     expect(await call('getAccounts', {})).toEqual([])
     expect(sentEvents()).toEqual([
       expect.objectContaining({ tabId: 7, origin, event: 'accountsChanged', values: [[]] }),
@@ -247,10 +254,45 @@ describe('connecting', () => {
 
   it("lets the popup disconnect a site from the active wallet's list", async () => {
     await connect()
-    await disconnectActiveSite(origin)
+    await handlers['sites.disconnect']({ walletId: (await requireActiveWallet()).id, origin })
 
     expect(await connectedSites()).toEqual([])
     expect(await call('getAccounts', {})).toEqual([])
+  })
+
+  it('refuses Disconnect if the active wallet changes after the router reads it', async () => {
+    const first = await requireActiveWallet()
+    await connect()
+    const second = await addSecondWallet()
+    await connect()
+    await selectWallet(first.id)
+
+    const router = createRouter(handlers, {
+      extensionId: 'saffron',
+      extensionOrigin: 'chrome-extension://saffron/',
+      activeWalletId: async () => {
+        const shown = await requireActiveWallet()
+        await selectWallet(second.id)
+        return shown.id
+      },
+    })
+    const response = await new Promise<OperationResponse>((resolve) => {
+      router(
+        {
+          version: messageVersion,
+          operation: 'sites.disconnect',
+          payload: { origin, walletId: first.id },
+          shownWalletId: first.id,
+        },
+        { id: 'saffron', url: 'chrome-extension://saffron/popup.html' },
+        resolve,
+      )
+    })
+
+    expect(response).toMatchObject({ ok: false, code: 'wallet-changed' })
+    expect(await connectedSites()).toEqual([origin])
+    await selectWallet(first.id)
+    expect(await connectedSites()).toEqual([origin])
   })
 })
 
@@ -454,7 +496,9 @@ describe('reading the wallet', () => {
       const write = fakeBrowser.storage.session.set.bind(fakeBrowser.storage.session)
       vi.spyOn(fakeBrowser.storage.session, 'set').mockImplementation(async (items) => {
         await write(items)
-        if (sessionKeys.shownPaymentAddress in items) await disconnectActiveSite(origin)
+        if (sessionKeys.shownPaymentAddress in items) {
+          await disconnectActiveSite((await requireActiveWallet()).id, origin)
+        }
       })
 
       if (method === 'getAccounts') expect(await call('getAccounts', {})).toEqual([])
@@ -473,7 +517,7 @@ describe('reading the wallet', () => {
       const answer = failureOf(call(method, {}))
       try {
         await scan.held
-        await disconnectActiveSite(origin)
+        await disconnectActiveSite((await requireActiveWallet()).id, origin)
       } finally {
         scan.release()
       }

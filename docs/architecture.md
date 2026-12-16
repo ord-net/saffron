@@ -2331,7 +2331,9 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   The window lists the paths (`SpendPathChoices`, which Send's picker uses too) and asks for the chosen path's secrets, which approving checks (`sendForSite`) before the seed signs as Send's Confirm does.
   A method that needs a connection answers `4100` without one, and `-1004` while locked, so no site can open a window except by asking to connect or to sign.
   Each window's view saves the wallet it showed, and approving refuses once another wallet is active (`requireActiveSite`).
-  Disconnecting from the site removes it from every wallet; Settings' **Connected sites** removes it from the active wallet's list.
+  Disconnecting from the site removes it from every wallet.
+  In Settings, **Disconnect** removes the site only from the wallet shown under **Connected sites**.
+  The list clears when the active wallet changes, and a disconnect already under way checks that the wallet is still active when it removes the grant.
 - **Portals.** The portal's methods (portal-api.md) answer a trusted portal alone (`apps/extension/src/background/services/trusted-portals.ts`): Saffron's own, always, and each origin the user approved `signInToPortal` from, kept in Settings (`trustedPortals`) in the clear like the endpoints, so a request is checked before any window unlocks Saffron.
   Any https site may ask to sign in, and in a development build an http one on localhost or 127.0.0.1 too (`canTrustPortal` in `config/portal.ts`).
   **Review sign-in** shows the full portal address, the wallet under **Sign in as**, and the miniscript wallets the portal will see for that choice.

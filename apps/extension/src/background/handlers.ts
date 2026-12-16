@@ -190,7 +190,9 @@ export const handlers: OperationHandlers = {
   ),
   'settings.setEndpoints': setEndpoints,
   'sites.list': connectedSites,
-  'sites.disconnect': withoutResult(({ origin }) => disconnectActiveSite(origin)),
+  'sites.disconnect': withoutResult(({ walletId, origin }) =>
+    disconnectActiveSite(walletId, origin),
+  ),
   'approval.view': ({ requestId }) => approvalView(requestId),
   'approval.approve': withoutResult(({ requestId, ...choice }) => approve(requestId, choice)),
   'approval.reject': withoutResult(({ requestId, pauseSite }) =>

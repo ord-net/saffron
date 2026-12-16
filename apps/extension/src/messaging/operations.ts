@@ -189,7 +189,7 @@ export type OperationMap = {
   >
   'approval.reject': Operation<{ requestId: string; pauseSite: boolean }, null>
   'sites.list': Operation<null, string[]>
-  'sites.disconnect': Operation<{ origin: string }, null>
+  'sites.disconnect': Operation<{ walletId: string; origin: string }, null>
   'settings.setEndpoints': Operation<
     { network: WalletNetwork; endpoints: ChainEndpoints | null },
     { problems: EndpointProblem[] }

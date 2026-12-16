@@ -3,6 +3,7 @@ import { ProviderError, providerErrorCodes } from '@saffron/provider'
 import { buildNetwork } from '../../config/network'
 import { backupFirstMessage } from '../../shared/miniscript-backup'
 import type { WalletNetwork } from '../../shared/wallet-types'
+import { WalletChangedError } from '../router'
 import {
   chosenOrdinalsAddress,
   primaryOfSeveral,
@@ -198,11 +199,13 @@ export async function disconnectSite(
   walletId: string,
   network: WalletNetwork,
   origin: string,
+  scope: 'active' | 'any',
 ): Promise<void> {
-  await updateAccountState(walletId, network, (current) => ({
-    ...current,
-    connectedSites: current.connectedSites.filter((site) => site !== origin),
-  }))
+  await updateAccountState(walletId, network, (current, state) => {
+    if (scope === 'active' && state.activeWalletId !== walletId) throw new WalletChangedError()
+
+    return { ...current, connectedSites: current.connectedSites.filter((site) => site !== origin) }
+  })
 }
 
 export function lockedError(): ProviderError {
@@ -267,7 +270,7 @@ export async function disconnectEverywhere(origin: string): Promise<boolean> {
     accountStateFor(state, record.id, network).connectedSites.includes(origin),
   )
 
-  for (const { id } of connected) await disconnectSite(id, network, origin)
+  for (const { id } of connected) await disconnectSite(id, network, origin, 'any')
 
   return connected.length > 0
 }

@@ -133,7 +133,7 @@ export function SettingsScreen() {
         </span>
       </button>
 
-      <ConnectedSites />
+      <ConnectedSites key={appState.value?.activeWalletId} />
 
       <PortalSettings settings={settings} />
 

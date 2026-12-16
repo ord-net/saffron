@@ -35,7 +35,7 @@ async function checkAgain(): Promise<void> {
   await settle()
 }
 
-describe('the chain connection card', () => {
+describe('connections in Settings', () => {
   beforeEach(async () => {
     fakeBrowser.reset()
     appState.value = walletState()
@@ -67,6 +67,20 @@ describe('the chain connection card', () => {
 
     expect(held.filter(({ request }) => request.operation === 'chain.health')).toHaveLength(2)
     expect(screen().textContent).not.toContain('812')
+  })
+
+  it("hides the previous wallet's Disconnect buttons while loading the next list", async () => {
+    await show(h(SettingsScreen, {}))
+    await settle()
+    const lists = () => held.filter(({ request }) => request.operation === 'sites.list')
+    lists()[0]?.respond({ ok: true, result: ['https://site.example'] })
+    await settle()
+    expect(screen().textContent).toContain('https://site.example')
+
+    appState.value = { ...walletState(), activeWalletId: 'second' }
+    await settle()
+    expect(lists().at(-1)?.request.shownWalletId).toBe('second')
+    expect(screen().textContent).not.toContain('https://site.example')
   })
 
   it.each([
