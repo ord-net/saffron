@@ -7,7 +7,8 @@ import {
 } from '@saffron/chain'
 import type { ActivityList, WalletNetwork } from '../../shared/wallet-types'
 import type { AddressHistory } from './address-history'
-import { LockedError, onLock, watchForLock } from './session'
+import { onEndpointsChanged } from './endpoints'
+import { onLock, watchForLock } from './session'
 import {
   type ActivityReach,
   activityReach,
@@ -16,7 +17,13 @@ import {
   type LoadedHistory,
   listsWhole,
 } from './snapshot'
-import { lastSyncResult, otherWalletMessage, readChainPage, syncedWallet } from './sync'
+import {
+  lastSyncResult,
+  otherWalletMessage,
+  protectedReadGuard,
+  readChainPage,
+  syncedWallet,
+} from './sync'
 import { onWalletRemoved, requireActiveWallet } from './wallets'
 
 // The pages of an address's history in blocks read after a sync's read of it. They go on from that
@@ -31,7 +38,7 @@ type OlderPages = {
   ended: boolean
 }
 
-const olderPages = new WeakMap<readonly EsploraTransaction[], OlderPages>()
+let olderPages = new WeakMap<readonly EsploraTransaction[], OlderPages>()
 
 export const repeatedHistoryMessage =
   "The Esplora server listed a transaction twice in an address's history."
@@ -45,9 +52,11 @@ let lastListed: readonly AddressHistory[] = []
 
 onLock(forgetListedReads)
 onWalletRemoved(forgetListedReads)
+onEndpointsChanged(forgetListedReads)
 
 function forgetListedReads(): void {
   lastListed = []
+  olderPages = new WeakMap()
 }
 
 // The wallet's newest `count` transactions, read as far back as that takes: Activity's first page
@@ -68,7 +77,7 @@ export async function listActivity(count: number): Promise<ActivityList> {
 // down to the highest block one of them stops at (`completeFrom`). The addresses that stop there
 // are read a page further, until the list holds `count` or every address is read whole.
 async function readActivity(count: number, walletId: string): Promise<ActivityList> {
-  const lockedSince = watchForLock()
+  const requireCurrent = protectedReadGuard(watchForLock())
   const sync = await lastSyncResult()
 
   if (sync.walletId !== walletId) throw new Error(otherWalletMessage)
@@ -77,14 +86,13 @@ async function readActivity(count: number, walletId: string): Promise<ActivityLi
 
   const { histories, ownAddresses, bumps } = sync.activitySource
 
+  requireCurrent()
   takeOverOlderPages(histories)
 
   for (;;) {
     const reads = histories.map(withOlderPages)
     const reach = activityReach(reads.map(({ read }) => read))
     const behind = reach.transactions.length >= count ? [] : readsBehind(reads, reach)
-
-    if (lockedSince()) throw new LockedError()
 
     if (behind.length === 0) {
       return buildActivity(
@@ -97,8 +105,9 @@ async function readActivity(count: number, walletId: string): Promise<ActivityLi
     }
 
     await mapWithConcurrency(behind, requestConcurrency, ({ history, read }) =>
-      readOlderPage(sync.network, history, read),
+      readOlderPage(sync.network, history, read, requireCurrent),
     )
+    requireCurrent()
   }
 }
 
@@ -173,10 +182,12 @@ async function readOlderPage(
   network: WalletNetwork,
   history: AddressHistory,
   read: LoadedHistory,
+  requireCurrent: () => void,
 ): Promise<void> {
   const older = olderPages.get(history.transactions)
   const last = older ? older.last : (lastInBlock(history)?.txid ?? null)
   const page = await readChainPage(network, history.walletAddress.address, last)
+  requireCurrent()
   const listed = new Map(read.transactions.map((transaction) => [transaction.txid, transaction]))
   const sinceInBlocks = new Set(older?.sinceInBlocks)
   const transactions = [...(older?.transactions ?? [])]

@@ -7,7 +7,7 @@ import { handlers } from '../src/background/handlers'
 import { approvalView, approve, rejectApproval } from '../src/background/provider/approvals'
 import { otherAccountMessage } from '../src/background/provider/connections'
 import { recordDocument, tabClosed } from '../src/background/provider/site-documents'
-import { announcingChanges } from '../src/background/provider/site-events'
+import { announceSyncedPrimary, announcingChanges } from '../src/background/provider/site-events'
 import { chainFailure } from '../src/background/provider/site-failures'
 import { connectedSites, disconnectActiveSite } from '../src/background/provider/site-list'
 import { withChosenOrdinalsAddress } from '../src/background/services/ordinals-addresses'
@@ -671,6 +671,18 @@ describe('networks', () => {
 })
 
 describe('events', () => {
+  it('stops sending accounts to an open page once its origin serves ord', async () => {
+    const other = 'https://other.example'
+    await connect()
+    await connect(other)
+    await recordDocument(pageIn(1, 'ord'), origin)
+    await recordDocument(pageIn(2, 'other'), other)
+    await saveEndpoints('regtest', { ...defaultEndpoints.regtest, ordUrl: origin })
+
+    await announceSyncedPrimary((await requireActiveWallet()).id, 'regtest', true)
+    expect(eventTargets()).toEqual([[2, 'other', 'accountsChanged']])
+  })
+
   it("tells each site about the wallet it is connected to, and nothing about another's", async () => {
     const first = await requireActiveWallet()
 

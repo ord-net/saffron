@@ -90,6 +90,7 @@ export async function sendForSite(
   send: SiteSend,
   options: { recipientChecked: boolean; ledger: LedgerSignatures | null; preimages: string[] },
   lockedSince: () => boolean,
+  requireServers: () => void,
 ): Promise<string> {
   const { pending } = send
   const record = await confirmableWallet(pending, options.recipientChecked, siteWindow)
@@ -104,6 +105,7 @@ export async function sendForSite(
     { ...pending, preimages: options.preimages },
     signatures,
     lockedSince,
+    requireServers,
     origin,
   )
 }

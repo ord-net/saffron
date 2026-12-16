@@ -192,15 +192,18 @@ export async function broadcastForSite(
   network: WalletNetwork,
   review: BroadcastReview,
   lockedSince: () => boolean,
+  requireServers: () => void,
 ): Promise<string> {
   const scope = { walletId, network }
   const { esplora } = await chainClients(network)
 
   if (await spentByAnother(scope, review)) throw new Error(spentAlreadyMessage)
 
+  requireServers()
   await reserveLocalPayouts(network, review.outputs, lockedSince)
   await requireActiveSite(walletId, network, origin)
   requireSameSession(lockedSince)
+  requireServers()
   await broadcastTransaction(
     esplora,
     { transactionHex: review.transactionHex, txid: review.txid },

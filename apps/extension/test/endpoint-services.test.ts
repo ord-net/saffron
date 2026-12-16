@@ -1,19 +1,36 @@
 import type { ChainEndpoints } from '@saffron/chain'
-import { defaultEndpoints } from '@saffron/chain'
-import { networks } from '@saffron/core'
+import { defaultEndpoints, historyLength } from '@saffron/chain'
+import { networks, UnknownBroadcastError } from '@saffron/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
+import { approvalView, approve, rejectApproval } from '../src/background/provider/approvals'
+import { listActivity } from '../src/background/services/activity-list'
 import { setEndpoints } from '../src/background/services/endpoints'
 import { hostAccessMessage } from '../src/background/services/host-access'
+import { confirmSend } from '../src/background/services/send'
+import { LockedError, lock, unlock } from '../src/background/services/session'
 import { loadSettings } from '../src/background/services/settings'
 import { syncActiveWallet } from '../src/background/services/sync'
 import { walletAddresses } from '../src/background/services/wallet-addresses'
 import { requireActiveWallet } from '../src/background/services/wallets'
 import { hostPattern } from '../src/config/network'
 import { localKeys, sessionKeys } from '../src/shared/storage-keys'
-import { esploraUrl, type FakeChain, fakeInscriptionId, ordUrl } from './fake-chain'
-import { call, connect, watchApprovalWindows } from './provider-harness'
-import { ordinalsAddress, selectHighPrimary, startWallet } from './service-setup'
+import {
+  esploraUrl,
+  externalAddress,
+  type FakeChain,
+  fakeInscriptionId,
+  ordUrl,
+} from './fake-chain'
+import { call, connect, failureOf, waitingRequest, watchApprovalWindows } from './provider-harness'
+import {
+  ordinalsAddress,
+  paymentAddress,
+  selectHighPrimary,
+  send,
+  startWallet,
+  vaultPassword,
+} from './service-setup'
 
 const custom = { esploraUrl: 'https://esplora.example.com', ordUrl: 'https://ord.example.com' }
 const onLocalNetwork = {
@@ -95,7 +112,130 @@ function grant(endpoints: ChainEndpoints): void {
   for (const url of Object.values(endpoints)) granted.add(hostPattern(url))
 }
 
+async function switchServers(endpoints: ChainEndpoints = custom): Promise<void> {
+  grant(endpoints)
+  serveAt(endpoints)
+  await setEndpoints({ network: 'regtest', endpoints })
+}
+
 describe('custom endpoints', () => {
+  it.each(['another save', 'a lock'])(
+    'discards a health check that finishes after %s',
+    async (change) => {
+      grant(custom)
+      serveAt(custom)
+      const tip = chain.hold('/blocks')
+      const saving = setEndpoints({ network: 'regtest', endpoints: custom })
+      await tip.held
+      try {
+        if (change === 'a lock') {
+          await lock()
+          await unlock(vaultPassword)
+        } else {
+          await switchServers(onLocalNetwork)
+        }
+      } finally {
+        tip.release()
+      }
+
+      await expect(saving).rejects.toThrow(change === 'a lock' ? LockedError : 'servers')
+      expect((await loadSettings()).endpoints.regtest).toEqual(
+        change === 'a lock' ? undefined : onLocalNetwork,
+      )
+    },
+  )
+
+  it('drops a popup send reviewed before switching servers', async () => {
+    chain.fund(await paymentAddress('receive', 0), 100_000n)
+    const preview = await send('10000')
+    await switchServers()
+
+    await expect(confirmSend(preview.planId)).rejects.toThrow('Review it again')
+    expect(chain.requests.some((url) => url.endsWith('/tx'))).toBe(false)
+  })
+
+  it('stops a retry during a server switch and keeps the unanswered payment warning', async () => {
+    chain.fund(await paymentAddress('receive', 0), 100_000n)
+    const preview = await send('10000')
+    chain.replyToBroadcast(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    await expect(confirmSend(preview.planId)).rejects.toBeInstanceOf(UnknownBroadcastError)
+
+    const payouts = await import('../src/background/services/local-payouts')
+    const reserve = payouts.reserveLocalPayouts
+    vi.spyOn(payouts, 'reserveLocalPayouts').mockImplementationOnce(async (...args) => {
+      await reserve(...args)
+      await switchServers()
+    })
+
+    await expect(confirmSend(preview.planId)).rejects.toBeInstanceOf(UnknownBroadcastError)
+    expect(chain.requests.filter((url) => url.endsWith('/tx'))).toHaveLength(1)
+  })
+
+  it('refuses a site send reviewed before switching servers', async () => {
+    chain.fund(await paymentAddress('receive', 0), 100_000n)
+    watchApprovalWindows()
+    await connect()
+    const answer = call('sendBitcoin', { toAddress: externalAddress, satoshis: 10_000 })
+    const requestId = await waitingRequest(2)
+    const walletId = (await requireActiveWallet()).id
+    expect(await approvalView(requestId)).toMatchObject({ kind: 'send' })
+
+    await switchServers()
+
+    await expect(approve(requestId, { walletId })).rejects.toThrow('servers changed')
+    await rejectApproval(requestId)
+    await failureOf(answer)
+    expect(chain.requests.some((url) => url.endsWith('/tx'))).toBe(false)
+  })
+
+  it('stops a broadcast when servers change during the final spend check', async () => {
+    const funding = chain.fund(externalAddress, 50_000n)
+    const txid = chain.spendInMempool(funding)
+    const rawtx = await (await fetch(`${esploraUrl}tx/${txid}/hex`)).text()
+    chain.drop(txid)
+    watchApprovalWindows()
+    await connect()
+    const answer = call('pushTx', { options: { rawtx } })
+    const requestId = await waitingRequest(2)
+    expect(await approvalView(requestId)).toMatchObject({ kind: 'broadcast', txid })
+
+    const spend = chain.hold(`txs/outspends?txids=${funding.split(':')[0]}`)
+    const approving = approve(requestId, { walletId: (await requireActiveWallet()).id })
+    await spend.held
+    try {
+      await switchServers()
+    } finally {
+      spend.release()
+    }
+
+    await expect(approving).rejects.toThrow('servers changed')
+    await rejectApproval(requestId)
+    await failureOf(answer)
+    expect(chain.requests.some((url) => url.endsWith('/tx'))).toBe(false)
+  })
+
+  it('drops older Activity pages when either server changes', async () => {
+    const address = await ordinalsAddress()
+    const [oldest = ''] = chain.fund(address, 1_000n).split(':')
+    for (let index = 0; index < historyLength; index += 1) {
+      chain.mine()
+      chain.fund(address, 1_000n)
+    }
+    const list = async () =>
+      (await listActivity(historyLength + 1)).activity.map(({ txid }) => txid)
+    expect(await list()).toContain(oldest)
+
+    await switchServers({ ...defaultEndpoints.regtest, ordUrl: custom.ordUrl })
+    expect(await list()).toContain(oldest)
+    expect(requested.some((url) => url.includes('/txs/chain/'))).toBe(true)
+
+    chain.drop(oldest)
+    await switchServers()
+    expect(await list()).not.toContain(oldest)
+  })
+
   it('are synced from once saved, and previews come only from the built-in ord', async () => {
     const ordinals = (
       await walletAddresses(await requireActiveWallet(), networks.regtest)

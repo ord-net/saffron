@@ -7,6 +7,7 @@ Each call but `signInToPortal`, `setUpMiniscriptWallet`, `openMiniscriptWallet`,
 Every call but `openMiniscriptWallet`, `proveMiniscriptHandoff`, `openMiniscriptDraft` and `keepMiniscriptInviteLink` opens an approval window, unlocking the wallet first if it's locked; they don't use connections, so every call that opens a window is approved on its own.
 A portal is Saffron's own, `https://portal.saffron.money` in a release build and the local one on `127.0.0.1:5174` (or `localhost:5174`) in a development build, or one the user trusts by signing in there with `signInToPortal`, such as one they run themselves ([self-hosting.md](self-hosting.md)).
 Saffron can trust any https site, and in a development build an http page on localhost or 127.0.0.1 too (`canTrustPortal` in `apps/extension/src/config/portal.ts`).
+Saffron checks trust again before returning a membership proof, a backup or a payment draft.
 `setUpMiniscriptWallet`, `proveMiniscriptKey`, `openMiniscriptWallet`, `proveMiniscriptHandoff`, `openMiniscriptDraft`, `keepMiniscriptInviteLink`, a `statement` passed to `getMiniscriptKey`, and an `inviteLink` to `addMiniscriptWallet` answer only a trusted portal, else `-32602` with "Sign in with Saffron on this portal first"; `getMiniscriptKey` without `statement`, `signMiniscriptTransaction` and `addMiniscriptWallet` without one answer any site, each in its own window.
 What their windows refuse, and what fails once approved, says what Saffron holds (whether it has a seed, which keys and wallets, which coins), so only a trusted portal hears why: any other site, a portal signing in for the first time included, gets `4001` with "The request was rejected in Saffron", as when the user rejects a request that could have been approved, so the windows the user closes teach a page nothing.
 A portal sets up, opens or keeps an invite link only for a wallet it sees (`wallets` in `signInToPortal`, below), so a wallet that is at another portal shows "This wallet is at another portal.", and **Keep link** says when keeping one makes Saffron open the wallet at this portal instead of another.
@@ -21,6 +22,7 @@ Settings → **Portals** lists them, picks the default one, and removes one (Saf
   Ledger wallets aren't offered: when the user has one, the window says a Ledger's key comes through the site's own Ledger option.
 - `addMiniscriptWallet({ network, wallet, inviteLink? })` takes a descriptor or a Saffron backup file's text (at most 65,536 characters), which Saffron opens with its seeds and resolves to `{ name, added, backedUp }`.
   When the portal passes `inviteLink` for a wallet Saffron already has (the same descriptor on that network), the window asks to keep that invite link instead, and approving stores it on that wallet, with the backup's key names when it is one, and resolves with `added: false`; without one, a wallet Saffron has is refused in the window.
+  Replacing a link fails if the reviewed wallet was removed or its link changed while the window was open.
   A backup's key names become the wallet's.
   For a new wallet, the window also offers **Download backup** and **I saved this backup file** inline; when checked, Saffron runs its backup roundtrip check on approval and unlocks Receive at once.
   `backedUp` says whether Saffron counts the wallet's backup file as saved, for a wallet it adds and for one it already had: until it does, Saffron shows none of the wallet's addresses, so the portal tells the user to back the wallet up in Saffron.
@@ -49,9 +51,11 @@ Settings → **Portals** lists them, picks the default one, and removes one (Saf
   A wallet whose invite link has moved to another portal meanwhile answers "This wallet is at another portal.", and that use spends the handoff.
 - `keepMiniscriptInviteLink({ handoff, inviteLink })` resolves to `{ name }` and stores `inviteLink` on that wallet, which Saffron opens from then on.
   It takes the same handoff once, after `openMiniscriptWallet`, and the same invite link rules as `addMiniscriptWallet`.
+  A competing change to the link during this step makes the write fail.
 
 - `signMiniscriptTransaction({ network, transaction, path })` takes an unsigned transaction as hex (at most 200,000 characters) and a spend path as the engine describes it (signers, timelocks, hash locks, branch), and resolves to `{ signatures }`: raw signatures, `{ input, key, signature }`, with `key` the key's position in the wallet and `signature` as the witness carries it.
   A transaction that doesn't parse or a path that isn't in the engine's path shape answers `-32602` before any window opens.
+  A path can name at most 20 signer groups, 20 keys across them and 1,000 hash locks.
   Saffron takes nothing else from the page: it finds the wallet with that path holding the first coin, reads its coins itself and checks the transaction against them (architecture, section 9, Signing for the portal).
   A problem shows in the window with Approve off.
   Closing it answers a trusted portal `-32602` with the problem, except for local address book refusals, which return the standard `4001` rejection.

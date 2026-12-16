@@ -8,8 +8,10 @@ import {
 import { type Browser, browser } from 'wxt/browser'
 import type { ApprovalOptions, ApprovalView, ApprovalViewHint } from '../../shared/approval-types'
 import { approvalWindow, besideToolbar } from '../../shared/approval-window'
+import { endpointGeneration } from '../services/endpoints'
 import { watchForLock } from '../services/session'
-import { StaleReviewError } from '../services/stale-review'
+import { siteWindow } from '../services/site-window'
+import { StaleReviewError, staleError } from '../services/stale-review'
 import { isTrustedPortal } from '../services/trusted-portals'
 import { isUnlocked } from './connections'
 import { failureOf, heardFailure, rejected } from './site-failures'
@@ -31,7 +33,7 @@ export type Approval<Result> = {
   viewHint?: () => ApprovalViewHint | undefined // read after check() for loading-shell shape/badge
   check?: () => Promise<void> // runs once the site holds its slot, and keeps it, before a window opens
   view: () => Promise<ApprovalView>
-  perform: (choice: ApprovalChoice) => Promise<Result>
+  perform: (choice: ApprovalChoice, requireServers: () => void) => Promise<Result>
 }
 
 type Outcome = { result: unknown } | { failure: ProviderFailure }
@@ -52,6 +54,7 @@ type Pending = {
   loads: Promise<unknown> // the view's loads, one after another
   loading: number
   viewSequence: number
+  reviewedServers: number | null
   prefetched: PrefetchedView | null // first load started beside openWindow while unlocked
   settle: (outcome: Outcome) => void
 }
@@ -104,6 +107,7 @@ export async function requestApproval<Result>(
       loads: Promise.resolve(),
       loading: 0,
       viewSequence: 0,
+      reviewedServers: null,
       prefetched: null,
       settle,
     })
@@ -200,6 +204,7 @@ function beginViewLoad(
       if (settled?.problemCode === providerErrorCodes.locked) return settled
     }
 
+    const servers = endpointGeneration()
     const view = !entry.hidesReads
       ? await holdingSlot(entry.approval.origin, entry.approval.view)
       : await afterHiddenReads(entry.approval.origin, () => {
@@ -207,6 +212,16 @@ function beginViewLoad(
 
           return entry.approval.view()
         })
+
+    // A transaction review relies on the servers that supplied its inputs and inscriptions.
+    if (
+      view.kind === 'send' ||
+      view.kind === 'sign-psbt' ||
+      view.kind === 'broadcast' ||
+      view.kind === 'miniscript-transaction' ||
+      view.kind === 'market-package'
+    )
+      entry.reviewedServers = servers
 
     return { view, problemCode: providerErrorCodes.invalidParams }
   })
@@ -278,10 +293,18 @@ export async function approve(requestId: string, choice: ApprovalChoice): Promis
   }
   if (entry.problem) throw new Error(entry.problem)
 
+  const { reviewedServers } = entry
+  const requireServers = () => {
+    if (reviewedServers === null || reviewedServers === endpointGeneration()) return
+    if (entry.mayHaveGoneOut) throw new Error(entry.mayHaveGoneOut.message)
+    throw staleError('The chain servers changed.', siteWindow)
+  }
+
+  requireServers()
   entry.performing = true
   entry.actionProblem = null
 
-  const performing = entry.approval.perform(choice)
+  const performing = entry.approval.perform(choice, requireServers)
 
   entry.loads = performing.catch(() => undefined)
 

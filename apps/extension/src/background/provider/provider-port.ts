@@ -1,7 +1,6 @@
 import { type ProviderFailure, providerErrorCodes } from '@saffron/provider'
 import { type Browser, browser } from 'wxt/browser'
-import { ordServerUrls } from '../../config/network'
-import { isProviderOrigin, isServerOrigin } from '../../config/provider'
+import { isProviderOrigin } from '../../config/provider'
 import {
   approvalPortName,
   listenMethod,
@@ -10,20 +9,13 @@ import {
   wbipMethod,
 } from '../../provider/provider-messages'
 import { lockIfIdle } from '../services/session'
-import { loadSettings } from '../services/settings'
 import { providerHandlers } from './provider-handlers'
 import type { ProviderHandler } from './provider-params'
-import { recordDocument } from './site-documents'
+import { recordDocument, requireSiteOrigin } from './site-documents'
 import { failureOf } from './site-failures'
 import { wbipHandlers } from './wbip-handlers'
 
 type Port = Browser.runtime.Port
-
-export const ordServerFailure: ProviderFailure = {
-  code: providerErrorCodes.unauthorized,
-  message:
-    "Saffron answers no page on an ord server it reads, since any inscription's code can run there.",
-}
 
 export function handleConnection(port: Port): void {
   if (port.name === approvalPortName && isApprovalPage(port.sender)) {
@@ -56,21 +48,14 @@ async function answerPage(
   message: unknown,
   requesterGone: AbortSignal,
 ): Promise<ProviderAnswer> {
-  if (await isOrdServerPage(origin)) return failure(ordServerFailure)
+  await requireSiteOrigin(origin)
 
   // Events reach the pages that called, so the page is known before its call is answered.
   await recordDocument(sender, origin).catch(() => undefined)
 
-  return answer(origin, message, requesterGone)
-}
-
-// ord serves an inscription's own HTML from the server's origin, so a page there can be any
-// inscription's code, and a window would name the server for it. So no page on an ord server
-// Saffron reads is answered: the built-in one, and a custom one saved in its place.
-async function isOrdServerPage(origin: string): Promise<boolean> {
-  const ordUrls = ordServerUrls(await loadSettings())
-
-  return ordUrls.some((ordUrl) => isServerOrigin(origin, ordUrl))
+  const reply = await answer(origin, message, requesterGone)
+  await requireSiteOrigin(origin)
+  return reply
 }
 
 async function answer(

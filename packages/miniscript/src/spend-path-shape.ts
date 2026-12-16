@@ -1,5 +1,9 @@
 import { isCount } from '@saffron/core'
+import { maximumWalletKeys } from './limits'
 import type { HashLock, SignerGroup, SpendBranch, SpendPath } from './types'
+
+// Each hash lock needs a preimage on the stack (rust-miniscript's MAX_STACK_SIZE).
+const maximumHashLocks = 1_000
 
 // Each hash lock's digest, as hex characters.
 export const digestLengths: Record<HashLock['kind'], number> = {
@@ -15,11 +19,14 @@ export function parseSpendPath(value: unknown): SpendPath | null {
   if (!isRecord(value)) return null
 
   const branch = parseBranch(value.branch)
-  const signers = listOf(value.signers, parseSignerGroup)
-  const hashes = listOf(value.hashes, parseHashLock)
+  const signers = parseSigners(value.signers)
+
+  if (!branch || !signers) return null
+
+  const hashes = listOf(value.hashes, maximumHashLocks, parseHashLock)
   const { older, after, sequence, lockTime, inputWeight } = value
 
-  if (!branch || !signers || !hashes) return null
+  if (!hashes) return null
   if (!isCountOrNull(older) || !isCountOrNull(after)) return null
   if (!isUint32(sequence) || !isUint32(lockTime)) return null
   if (!isCount(inputWeight) || inputWeight === 0) return null
@@ -35,12 +42,20 @@ function parseBranch(value: unknown): SpendBranch | null {
   return { kind: 'leaf', leaf: value.leaf, depth: value.depth }
 }
 
-function parseSignerGroup(value: unknown): SignerGroup | null {
-  if (!isRecord(value) || !isCount(value.threshold)) return null
+// A path spends one branch, where the engine refuses repeated keys.
+function parseSigners(value: unknown): SignerGroup[] | null {
+  let remaining = maximumWalletKeys
 
-  const keys = listOf(value.keys, (key) => (isCount(key) ? key : null))
+  return listOf(value, maximumWalletKeys, (group) => {
+    if (!isRecord(group) || !isCount(group.threshold)) return null
 
-  return keys ? { threshold: value.threshold, keys } : null
+    const keys = listOf(group.keys, remaining, (key) => (isCount(key) ? key : null))
+
+    if (!keys) return null
+    remaining -= keys.length
+
+    return { threshold: group.threshold, keys }
+  })
 }
 
 function parseHashLock(value: unknown): HashLock | null {
@@ -55,12 +70,23 @@ function isHashKind(value: unknown): value is HashLock['kind'] {
   return typeof value === 'string' && Object.hasOwn(digestLengths, value)
 }
 
-function listOf<Item>(value: unknown, parse: (item: unknown) => Item | null): Item[] | null {
-  if (!Array.isArray(value)) return null
+function listOf<Item>(
+  value: unknown,
+  maximum: number,
+  parse: (item: unknown) => Item | null,
+): Item[] | null {
+  if (!Array.isArray(value) || value.length > maximum) return null
 
-  const items = value.map(parse)
+  const items: Item[] = []
 
-  return items.some((item) => item === null) ? null : (items as Item[])
+  for (const entry of value) {
+    const item = parse(entry)
+
+    if (item === null) return null
+    items.push(item)
+  }
+
+  return items
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

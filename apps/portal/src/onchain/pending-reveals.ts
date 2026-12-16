@@ -27,50 +27,81 @@ type StoredReveal = Omit<
 }
 
 const storageKey = 'saffron-portal-pending-reveals'
+const changedMessage = 'This backup changed in another tab. Reload the page to check it.'
+
+// One stored before a wallet kept a list is a list of one.
+function listOf(entry: StoredReveal | StoredReveal[] | undefined): StoredReveal[] {
+  return entry ? [entry].flat() : []
+}
+
+function attemptedId(stored: StoredReveal): string | null {
+  return stored.attemptedInscriptionId ?? stored.inscriptionId
+}
 
 export function pendingReveals(checksum: string): PendingReveal[] {
-  return storedOf(checksum).map((stored) => ({
+  return listOf(storedReveals()[checksum]).map((stored) => ({
     ...stored,
     revealKey: hex.decode(stored.revealKey),
     amount: BigInt(stored.amount),
     commitTxid: stored.commitTxid ?? null,
-    attemptedInscriptionId: stored.attemptedInscriptionId ?? stored.inscriptionId,
+    attemptedInscriptionId: attemptedId(stored),
   }))
 }
 
-// Adds a reveal, or writes what is now known of the one at its address.
-export function savePendingReveal(checksum: string, reveal: PendingReveal): void {
-  const stored: StoredReveal = {
-    ...reveal,
-    revealKey: hex.encode(reveal.revealKey),
-    amount: String(reveal.amount),
-  }
-  const others = storedOf(checksum).filter((other) => other.address !== reveal.address)
+export function savePendingReveal(checksum: string, reveal: PendingReveal): Promise<void> {
+  return changeReveals(checksum, (reveals) => {
+    if (reveals.some((other) => other.address === reveal.address)) throw new Error(changedMessage)
 
-  store(checksum, [...others, stored])
+    reveals.push({
+      ...reveal,
+      revealKey: hex.encode(reveal.revealKey),
+      amount: String(reveal.amount),
+    })
+  })
 }
 
-export function forgetPendingReveal(checksum: string, address: string): void {
-  store(
-    checksum,
-    storedOf(checksum).filter((stored) => stored.address !== address),
-  )
+// A payment answer and a reveal can arrive in either order. Each updates only its part.
+// A late check or broadcast can't change a newer attempt or bring a forgotten key back.
+export function updatePendingReveal(
+  checksum: string,
+  pending: PendingReveal,
+  change:
+    | { commitTxid: string }
+    | { attemptedInscriptionId?: string; inscriptionId: string | null }
+    | 'forget',
+): Promise<void> {
+  return changeReveals(checksum, (reveals) => {
+    const index = reveals.findIndex((other) => other.address === pending.address)
+    const current = reveals[index]
+
+    if (!current) throw new Error(changedMessage)
+    if (change !== 'forget' && 'commitTxid' in change) {
+      current.commitTxid = change.commitTxid
+      return
+    }
+
+    const attemptedInscriptionId = attemptedId(current)
+
+    if (attemptedInscriptionId !== pending.attemptedInscriptionId) throw new Error(changedMessage)
+
+    if (change === 'forget') reveals.splice(index, 1)
+    else reveals[index] = { ...current, attemptedInscriptionId, ...change }
+  })
 }
 
-// One stored before a wallet kept a list is a list of one.
-function storedOf(checksum: string): StoredReveal[] {
-  const stored = storedReveals()[checksum]
+// Every wallet shares one storage entry. Hold its lock just for the read and write.
+function changeReveals(checksum: string, change: (reveals: StoredReveal[]) => void): Promise<void> {
+  return navigator.locks.request(storageKey, async () => {
+    const all = storedReveals()
+    const reveals = listOf(all[checksum])
 
-  return stored ? [stored].flat() : []
-}
+    change(reveals)
 
-function store(checksum: string, reveals: StoredReveal[]): void {
-  const { [checksum]: _replaced, ...rest } = storedReveals()
+    if (reveals.length === 0) delete all[checksum]
+    else all[checksum] = reveals
 
-  localStorage.setItem(
-    storageKey,
-    JSON.stringify(reveals.length > 0 ? { ...rest, [checksum]: reveals } : rest),
-  )
+    localStorage.setItem(storageKey, JSON.stringify(all))
+  })
 }
 
 function storedReveals(): Record<string, StoredReveal | StoredReveal[]> {

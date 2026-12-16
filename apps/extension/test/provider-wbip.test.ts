@@ -18,8 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import { approvalView, approve, rejectApproval } from '../src/background/provider/approvals'
 import { otherAccountMessage } from '../src/background/provider/connections'
-import { handleConnection, ordServerFailure } from '../src/background/provider/provider-port'
+import { handleConnection } from '../src/background/provider/provider-port'
 import { maximumToSignInputs } from '../src/background/provider/psbt-params'
+import { ordServerFailure } from '../src/background/provider/site-documents'
 import { chainFailure } from '../src/background/provider/site-failures'
 import { connectedSites } from '../src/background/provider/site-list'
 import { setOutpointLocked } from '../src/background/services/coin-control'
@@ -813,6 +814,33 @@ describe('the bridge', () => {
     await saveEndpoints('regtest', null)
 
     expect(await versionHeardAt('https://ord.example')).toEqual(answered)
+  })
+
+  it('withholds a pending balance once the page becomes the ord server', async () => {
+    await connect()
+    const tip = chain.hold('/blocks')
+    const reply = requestOnPort({ method: 'getBalance', params: null })
+    try {
+      await tip.held
+      await saveEndpoints('regtest', { ...defaultEndpoints.regtest, ordUrl: origin })
+    } finally {
+      tip.release()
+    }
+    expect(await reply).toEqual(refused)
+  })
+
+  it('grants no connection once the page becomes the ord server', async () => {
+    const reply = requestOnPort({ method: 'requestAccounts', params: null })
+    const requestId = await waitingRequest()
+    expect(await approvalView(requestId)).toMatchObject({ kind: 'connect' })
+    await saveEndpoints('regtest', { ...defaultEndpoints.regtest, ordUrl: origin })
+
+    await expect(
+      approve(requestId, { walletId: (await requireActiveWallet()).id }),
+    ).rejects.toThrow(ordServerFailure.message)
+    await rejectApproval(requestId)
+    expect(await reply).toEqual(refused)
+    expect(await connectedSites()).toEqual([])
   })
 
   it('answers a page on an ord server only another network would read', async () => {

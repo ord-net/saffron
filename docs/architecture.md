@@ -752,7 +752,11 @@ interface OrdClient {      // ord server, Accept: application/json
     Opened again, the popup is back on Settings with them, and Save finishes without asking.
     The side panel stays open while Chrome asks.
   - Custom endpoints are saved only once they pass the health check.
-    Saving them, or going back to the built-in ones, drops that network's snapshot and what the last sync kept in memory, so nothing read from the old servers is shown.
+    If the wallet locked or another save started during the check, the settings write refuses the old choice.
+    Changing either server drops the snapshot, the last sync, older pages of **Activity** and the popup's pending send.
+    A site's transaction review remembers which servers it started with (`endpointGeneration`), so a change even while the window loads prevents approval.
+    Both the popup and a site's window check again immediately before broadcasting, after the spend and wallet checks.
+    If a broadcast went unanswered, the warning that it may have gone out still takes precedence.
     The addresses' last reads stay: each cache names its Esplora, so a read of another server never uses them (**Address history** above).
     Known low: the address indexes a sync found used stay, since dropping them could hand an address out twice, so they rest on the old server's word: one that called far indexes used leaves Receive and change that far along, past where a restore from the seed looks.
 - **Privacy.** Saffron sends addresses and outpoints only, never xpubs.
@@ -900,7 +904,8 @@ interface OrdClient {      // ord server, Accept: application/json
     An address is read whole once its reads list as many confirmed transactions as its stats count, or a page comes back with fewer than 5.
     A page that lists a transaction the reads already list in a block, one an earlier page listed, or one twice itself is refused (**The Esplora server listed a transaction twice in an address's history.**), and so is a history that ends with fewer transactions in blocks than the address's stats count there (**The Esplora server listed fewer transactions of an address than it counts there.**): that address's pages start over at the next click.
     The count is of the ones the sync's read lists in a block and each one the pages listed, so one the read lists as unconfirmed counts once a page lists it in a block, as for the moment after a block when electrs holds it as both (`endsShort`).
-    The pages are kept in the service worker's memory with the sync's read they go on from (`olderPages`), so the next **Load more** reads only what is new to it, and a lock or a service worker Chrome stopped drops them.
+    The pages are kept in the service worker's memory with the sync's read they go on from (`olderPages`), so the next **Load more** reads only what is new to it.
+    A lock, a change of either server or Chrome stopping the service worker drops them, even if the next sync reuses the address's read.
     A sync that reuses its last read of the address keeps them, and so does one that reads the address again, as every sync does while one of its transactions waits, when the new read ends at the same transaction in a block and the pages left out no transaction the earlier read listed as unconfirmed (`takeOverOlderPages`).
     A read that ends elsewhere, as after another transaction arrived, starts them over, and so does one that lists none in a block, whose pages were read from the chain's newest.
     One list is read at a time, for the wallet that was active when it was asked: a list whose turn comes after a switch to another wallet is refused (**Saffron switched wallets. Try again.**).
@@ -1032,7 +1037,7 @@ interface OrdClient {      // ord server, Accept: application/json
   So once a send's broadcast got no answer, no refusal of confirming it again says to build it again.
   Confirming again may find it stale, most likely because it went out: a sync that saw it marks its change address used.
   A stale review's refusal ends "Review it again." or "Reject this request, then ask the site again.", and every refusal that confirming or an approval's action throws and that ends so is a `StaleReviewError` (`services/stale-review.ts`): a stale plan's, a coin locked meanwhile, a wallet switched under a site's window.
-  After an unanswered broadcast it says instead, again, that it may have gone out and where to look: the popup keeps the plan's ID and those words in session storage until a lock, or until another send's broadcast goes unanswered (`unansweredPlan`, `confirmablePlan` in `services/send.ts`), and a site's window keeps them with its request (`approve` in `provider/approvals.ts`).
+  After an unanswered broadcast it says instead, again, that it may have gone out and where to look: the popup keeps the plan's ID and those words in session storage until a lock, or until another send's broadcast goes unanswered (`unansweredPlan`, `refusePlan` in `services/send.ts`), and a site's window keeps them with its request (`approve` in `provider/approvals.ts`).
   A site hears it as `-1005`, never as the user's rejection (section 11), and the portal keeps a backup's reveal key on it (**Backup on chain** in section 10).
   Saffron never retries.
 
@@ -1459,7 +1464,7 @@ Built in milestones 3, 4 and 6:
   The portal's **Share in portal** asks for a handoff with a window instead (`setUpMiniscriptWallet`).
   A handoff lasts five minutes and works once for each step, in that order; any other use by a trusted portal spends it, and a lock drops them all.
   Each step answers a portal only for a wallet that is at that portal or at none (`walletForPortal`).
-  Known low: the last step checks that before it writes the link, so a wallet another portal set up in that moment has that portal's link replaced by the handoff's, and opens at the handoff's portal from then on (`keepHandoffLink`).
+  The last step and the approval to replace a link both check the wallet's ID and its previous link inside the write (`keepInviteLink`), so neither can overwrite a change made since the check or review.
   Every write of the handoffs that a lock lands in leaves none and fails as locked, one being made or one being redeemed, and no tab opens for a new one (`updateHandoffs`, with `watchForLock`): the write would otherwise put back what it read before the lock, with the payment a draft names.
   The details open from the info button beside the wallet's name on Home and from **Details** in Wallets' ⋯.
   While the backup is needed, Home asks for it before receiving, and that opens the details too.
@@ -1743,8 +1748,9 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The sealed list is at most 524,288 characters; fifty 20-key multisig wallets, every key the account's, take about 442,000, and a list past the cap is full.
   A Saffron account's list is JSON sealed with AES-256-GCM under the list key, the account as associated data, and kept by the relay, so it follows the account to any browser; a write names the version it read, and a list another browser wrote first takes the change on top once, or the change fails.
   An address account has no key to seal with, so its list stays in this browser's `localStorage`, versioned the same way so two tabs can't drop each other's wallets.
-  Known low: two tabs that write in the same instant both read the version before either wrote, and one change is lost; the backups waiting on chain (`pending-reveals.ts`) are kept the same way.
-  So is what else the portal keeps in `localStorage`, each read whole and written back with no version: the links Saffron's wallets take (`linkSaffronWallet`), a Ledger's registrations (`saveRegistration`) and the cards a browser was told to hide (`dismissCard`), where the change lost costs a wallet's link until the next sign-in, a second registration on the device, or a card shown again.
+  Known low: two tabs that write in the same instant can both read the version before either writes and lose one change.
+  The same can happen to the links Saffron's wallets take (`linkSaffronWallet`), a Ledger's registrations (`saveRegistration`) and the cards a browser was told to hide (`dismissCard`), each read whole from `localStorage` and written back with no version.
+  That costs a wallet's link until the next sign-in, a second registration on the device, or a card shown again.
   A change is for the account whose list it was asked of, so the next account to sign in takes nothing of one still waiting its turn (`changeList`).
   The list goes with its session however it ends, with the store that holds the session and the list key, and so do the summaries read for its wallets (`onSessionEnd`): a read still under way then shows nothing, a change still waiting its turn writes nothing, and one whose write was already on its way lands only in the list of the account that asked for it; a summary read still under way as its session ends records nothing and goes no further, so it reads no coins for a wallet the list's copy no longer vouches for (`useWalletSummaries`).
   Known low: a read past that point runs to its end, so a scan already under way, or one the wallet's build was still ahead of, asks Esplora for the wallet's addresses after the sign-out, and records nothing.
@@ -1851,7 +1857,7 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The third has backup files (**Download backup**, **Download BSMS**) above a divider and, where available, wallet/device actions (**Save to Saffron**, **Register on Ledger**); **Continue to wallet** ends the list.
   When the keys build no wallet, as when the chain's tip can't be read, the setup says why above the list, with **Try again**, and the invite link, the keys and the policy, opened, stay in sight under it.
   Adding a key via **Use Saffron** passes the slot's member statement to `getMiniscriptKey`, sharing and proving membership in a single Saffron approval, for an account that signed in with Saffron, which is what makes Saffron trust the portal (`signedInWithSaffron`); an account that signed in another way shares the key alone and proves it after.
-  Known low: a key proof or handoff already under way when the user removes a portal can still finish.
+  Saffron checks that it still trusts the portal before returning a membership proof, a wallet backup or a payment draft, even if it trusted the portal when it started the work.
   Known low: the portal goes by how its account signed in, not by what Saffron trusts now, so an account still signed in with Saffron at a portal the user has since taken off Saffron's list (**Remove**) has **Use Saffron** refused with "Sign in with Saffron on this portal first" until it signs in again.
   The proof follows its key before the relay sends the key back, so the portal checks it against the key it just sent, and holds it until the log has that key in its slot (`proofPosting` in `events/wallet-events.ts`, `heldProofs` in `use-event-log.ts`): another member's key may reach the slot first, and a proof of the key that lost would be the account's one claim on that slot that is ever checked (**Members**).
   With another key there first the held proof is dropped, and the slot says that key reached it first.
@@ -1905,7 +1911,12 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   A reveal in the mempool is dropped when its fee falls under what the mempool keeps, and goes with the payment it spends when that one is replaced: Saffron's **Speed up** pays the commit's address the same amount in another transaction, and **Cancel send** pays it nothing.
   Only the reveal key spends a commit, the replaced one's as the first one's.
   So a finder passes over a reveal that isn't in a block (`findBackups`), in the portal's row and in Saffron alike, and the key is kept until this browser reads the reveal in one.
-  Only its key spends a commit, so a waiting backup is never written over: a wallet keeps a list of them (`pending-reveals.ts`), each stored before Saffron is asked, since the page can go away while Saffron's window is open, and dropped again only when Saffron answers that it didn't pay (`-1005`, a payment that may have gone out, keeps the key, and so does an internal error, which is also what Saffron stopping mid-request gives).
+  A wallet keeps a list of waiting backups (`pending-reveals.ts`), each stored before Saffron is asked, since the page can go away while Saffron's window is open.
+  A refusal drops the key only when the portal knows the payment didn't go out.
+  It keeps the key on `-1005`, an internal error or `4100` from `sendBitcoin`, since Saffron can lose the broadcast response, stop or withhold a reply after the portal's origin becomes an ord server.
+  All wallets share one entry in `localStorage`, so `changeReveals` holds a Web Lock across its read and write and releases it before asking Saffron or a server.
+  A late payment answer records only the payment's txid, leaving another tab's reveal intact.
+  A tab whose reveal attempt has since been replaced or whose key is gone asks the user to reload.
   While one waits, the row says what this browser knows of it (`waitingBackup`) and offers **Check again**, which looks as the row does when it opens: Saffron was asked and the page hasn't heard its answer, with **Back up on chain** beside it; Saffron paid, naming the payment's txid, with **Pay again** for a payment that never arrives; or the reveal is out and waits for a block to confirm it, with nothing to pay.
   `backUpOnChain` starts another over one that waits only from those buttons, after looking once more for the one that waits, and starts none when that look reveals it; `finishBackup` reveals each commit Esplora shows, so a payment that turns up late is revealed and filed too.
   The reveal follows from the record and the commit coin, so its inscription ID is known before its broadcast; the record keeps it then (`attemptedInscriptionId`), apart from the ID of a reveal the last look found out (`inscriptionId`), which alone makes the stage the last one.
@@ -2526,7 +2537,9 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   - No page on an ord server Saffron reads is answered.
     ord serves an inscription's own HTML from the server's origin (`/content`), with scripts allowed and no sandbox, so a page there can be any inscription's code, opened from a link on any site.
     Its Connect and Sign windows would name the server, Saffron's own built-in one included, and one approved connection would serve every inscription there.
-    So the service worker answers every call from such a page with `4100` (`ordServerFailure`), opens it no window, and records no document for it, so it hears no event (`isOrdServerPage` in `background/provider/provider-port.ts`).
+    So the service worker answers every call from such a page with `4100` (`ordServerFailure`), opens it no window, and records no document for it.
+    It checks the current servers again before saving a connection or returning a reply (`requireSiteOrigin` in `background/provider/site-documents.ts`).
+    Events use the same check (`isOrdServerPage`), so even a page connected before its server was saved hears none.
     That holds for the build's built-in ord server and the custom one saved in its place (`ordServerUrls` in `config/network.ts`).
     A page is on a server when its scheme, host and port are the server's (`isServerOrigin` in `config/provider.ts`).
     A name with a dot after it is the same host, though another origin, and `localhost`, `127.0.0.1` and `[::1]` count as one host, since a server at one loopback name answers at each.
@@ -2534,8 +2547,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     An Esplora server at another host or port than the ord server's is answered, since it serves no inscription's code.
     Known, and accepted: an ord server Saffron doesn't read, such as ordinals.com for a wallet on the built-in one, is a site like any other, and its windows name it.
     So is a server on this computer that Saffron reads at a name that isn't a loopback one, when a page opens it at `localhost` or `127.0.0.1`.
-    A page that was open and connected when its server was saved as the custom ord server hears events until it navigates.
-    Its connection stays in **Connected sites** until the user removes it, and answers again once Saffron reads another ord server.
+    An existing connection to a custom ord server stays in **Connected sites** until the user removes it, and answers again once Saffron reads another ord server.
   - Neither storage area answers a content script.
     A content script runs in its page's renderer, so code that takes that renderer over can call whatever Chrome lets the content script call, and the bridge is in every page.
     Chrome opens `chrome.storage.local` to content scripts unless told otherwise, and it holds the sealed vault, wallet state, derived addresses and snapshots, and the settings in the clear (the servers, the trusted portals, the auto-lock time), which Saffron uses as it reads them.
