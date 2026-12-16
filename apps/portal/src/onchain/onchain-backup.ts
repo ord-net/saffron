@@ -132,13 +132,16 @@ export async function backUpOnChain(
   return finishBackup(checksum, network, commitWaitMilliseconds)
 }
 
-// A broadcast that may have gone out, and an internal error, which is also what Saffron stopping
-// mid-request gives, say nothing of whether the payment went out, so only Saffron's other answers
-// drop the key.
+// Saffron can stop before replying, or withhold the answer if this origin became an ord
+// server. Either can happen after the payment went out.
 function mayHavePaid(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code
 
-  return code === providerErrorCodes.broadcastUnknown || code === providerErrorCodes.internal
+  return (
+    code === providerErrorCodes.broadcastUnknown ||
+    code === providerErrorCodes.internal ||
+    code === providerErrorCodes.unauthorized
+  )
 }
 
 // Takes each of the wallet's waiting backups as far as Esplora shows it: a commit that is paid is

@@ -655,29 +655,16 @@ describe('starting a backup on chain', () => {
     expect(pendingReveals(checksum)).toEqual([pending])
   })
 
-  it("keeps the key when Saffron stopped before answering, which doesn't say it didn't pay", async () => {
+  it.each([
+    [providerErrorCodes.internal, 'Saffron stopped before answering'],
+    [providerErrorCodes.broadcastUnknown, mayHaveGoneOutMessage],
+    [providerErrorCodes.unauthorized, 'The portal became the ord server before the reply'],
+  ] as const)('keeps the key when the payment outcome is uncertain (%i)', async (code, message) => {
     const wallet = builtWallet()
 
-    saffron.sendBitcoin.mockRejectedValueOnce(
-      Object.assign(new Error('Saffron stopped before answering'), {
-        code: providerErrorCodes.internal,
-      }),
-    )
+    saffron.sendBitcoin.mockRejectedValueOnce(Object.assign(new Error(message), { code }))
 
-    await expect(backUpOnChain(wallet, 'regtest', false)).rejects.toThrow('stopped')
-    expect(waitingBackup(wallet.analysis.checksum)).toEqual({ stage: 'asked' })
-  })
-
-  it('keeps the key when Saffron says the payment may have gone out', async () => {
-    const wallet = builtWallet()
-
-    saffron.sendBitcoin.mockRejectedValueOnce(
-      Object.assign(new Error(mayHaveGoneOutMessage), {
-        code: providerErrorCodes.broadcastUnknown,
-      }),
-    )
-
-    await expect(backUpOnChain(wallet, 'regtest', false)).rejects.toThrow(mayHaveGoneOutMessage)
+    await expect(backUpOnChain(wallet, 'regtest', false)).rejects.toThrow(message)
     expect(waitingBackup(wallet.analysis.checksum)).toEqual({ stage: 'asked' })
   })
 

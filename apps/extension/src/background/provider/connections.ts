@@ -29,6 +29,7 @@ import {
   type WalletRecord,
   type WalletState,
 } from '../state/wallet-state'
+import { requireSiteOrigin } from './site-documents'
 
 export type ActiveSite = { record: WalletRecord | null; network: WalletNetwork; sites: string[] }
 
@@ -179,10 +180,12 @@ export async function connectSite(
   shownAccount: string,
 ): Promise<void> {
   const { record, network, lockedSince } = wallet
+  const requireCurrent = protectedReadGuard(lockedSince)
+  await requireSiteOrigin(origin)
   // Saving the grant completes approval. A later primary change or lock is a separate action.
   const saved = await inSessionTurn(() =>
     updateAccountState(record.id, network, (current, state) => {
-      requireSameSession(lockedSince)
+      requireCurrent()
       if (state.activeWalletId !== record.id) throw switchedError()
       requireStoredPrimary(wallet, current, shownAccount)
       return { ...current, connectedSites: [...new Set([...current.connectedSites, origin])] }

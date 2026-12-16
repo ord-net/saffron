@@ -63,6 +63,7 @@ Dismissing Connect after an approval attempt fails and leaves the window open fo
   If the user disconnects the site or switches to a wallet without a grant for it during an account check, native `getAccounts()` answers `[]` and a pending `requestAccounts()` answers `4100` without opening Connect again.
   Locking Saffron, disconnecting the site, switching wallets or changing the primary during message signing stops the approval before the site receives a signature.
 - **Ord servers.** A page on an ord server Saffron reads, built-in or custom, gets `4100` from every method and can't connect, since any inscription's code can run at that origin.
+  This includes pending requests and a **Connect** window already open when the user chose that server.
   Even a page that connected before its server became the custom ord server receives no events while Saffron reads that server.
 - **Approving does what the window showed.** If the active wallet changed while the window was open, approving is refused.
   A change of Esplora or ord server since a transaction review started also prevents approval.

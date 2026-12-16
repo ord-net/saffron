@@ -1909,7 +1909,9 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   A reveal in the mempool is dropped when its fee falls under what the mempool keeps, and goes with the payment it spends when that one is replaced: Saffron's **Speed up** pays the commit's address the same amount in another transaction, and **Cancel send** pays it nothing.
   Only the reveal key spends a commit, the replaced one's as the first one's.
   So a finder passes over a reveal that isn't in a block (`findBackups`), in the portal's row and in Saffron alike, and the key is kept until this browser reads the reveal in one.
-  Only its key spends a commit, so a waiting backup is never written over: a wallet keeps a list of them (`pending-reveals.ts`), each stored before Saffron is asked, since the page can go away while Saffron's window is open, and dropped again only when Saffron answers that it didn't pay (`-1005`, a payment that may have gone out, keeps the key, and so does an internal error, which is also what Saffron stopping mid-request gives).
+  A wallet keeps a list of waiting backups (`pending-reveals.ts`), each stored before Saffron is asked, since the page can go away while Saffron's window is open.
+  A refusal drops the key only when the portal knows the payment didn't go out.
+  It keeps the key on `-1005`, an internal error or `4100` from `sendBitcoin`, since Saffron can lose the broadcast response, stop or withhold a reply after the portal's origin becomes an ord server.
   All wallets share one entry in `localStorage`, so `changeReveals` holds a Web Lock across its read and write and releases it before asking Saffron or a server.
   A late payment answer records only the payment's txid, leaving another tab's reveal intact.
   A tab whose reveal attempt has since been replaced or whose key is gone asks the user to reload.
@@ -2534,7 +2536,8 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     ord serves an inscription's own HTML from the server's origin (`/content`), with scripts allowed and no sandbox, so a page there can be any inscription's code, opened from a link on any site.
     Its Connect and Sign windows would name the server, Saffron's own built-in one included, and one approved connection would serve every inscription there.
     So the service worker answers every call from such a page with `4100` (`ordServerFailure`), opens it no window, and records no document for it.
-    Before sending events it checks the current servers again (`isOrdServerPage` in `background/provider/site-documents.ts`), so even a page connected before its server was saved hears none.
+    It checks the current servers again before saving a connection or returning a reply (`requireSiteOrigin` in `background/provider/site-documents.ts`).
+    Events use the same check (`isOrdServerPage`), so even a page connected before its server was saved hears none.
     That holds for the build's built-in ord server and the custom one saved in its place (`ordServerUrls` in `config/network.ts`).
     A page is on a server when its scheme, host and port are the server's (`isServerOrigin` in `config/provider.ts`).
     A name with a dot after it is the same host, though another origin, and `localhost`, `127.0.0.1` and `[::1]` count as one host, since a server at one loopback name answers at each.

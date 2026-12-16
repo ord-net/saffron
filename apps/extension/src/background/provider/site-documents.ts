@@ -1,4 +1,9 @@
-import type { ProviderEventName } from '@saffron/provider'
+import {
+  ProviderError,
+  type ProviderEventName,
+  type ProviderFailure,
+  providerErrorCodes,
+} from '@saffron/provider'
 import { type Browser, browser } from 'wxt/browser'
 import { ordServerUrls } from '../../config/network'
 import { isServerOrigin } from '../../config/provider'
@@ -6,7 +11,7 @@ import type { SiteEvent } from '../../provider/provider-messages'
 import { sessionKeys } from '../../shared/storage-keys'
 import type { Settings } from '../../shared/wallet-types'
 import { endpointGeneration } from '../services/endpoints'
-import { loadSettings } from '../services/settings'
+import { loadSettings, settingsChangesSettled } from '../services/settings'
 import { readStorage, updateSession } from '../storage/extension-storage'
 
 type SiteDocument = { tabId: number; origin: string }
@@ -14,8 +19,19 @@ type Documents = Record<string, SiteDocument>
 
 // Any inscription's code can run on ord's origin. Check before answering a request or sending
 // an event, since the page may have been open before the user chose this server.
-export function isOrdServerPage(origin: string, settings: Settings): boolean {
+function isOrdServerPage(origin: string, settings: Settings): boolean {
   return ordServerUrls(settings).some((url) => isServerOrigin(origin, url))
+}
+
+export const ordServerFailure: ProviderFailure = {
+  code: providerErrorCodes.unauthorized,
+  message:
+    "Saffron answers no page on an ord server it reads, since any inscription's code can run there.",
+}
+
+export async function requireSiteOrigin(origin: string): Promise<void> {
+  await settingsChangesSettled()
+  if (isOrdServerPage(origin, await loadSettings())) throw new ProviderError(ordServerFailure)
 }
 
 // The pages that called Saffron, so events reach them. Chrome names each document, and a page
