@@ -1678,7 +1678,8 @@ A handoff, in `?open=<handoff>` and the methods that take one, is a one-time val
   The tab ends its session and clears the account's data before asking the relay to sign out (`signOut`).
   The request uses `keepalive` so it can finish after the tab closes (`deleteSession`).
   If browser storage refuses a removal, the other cleanups and the relay request still run, and the sign-in page warns that reopening the portal may show wallets.
-  If the relay doesn't confirm sign-out, the page warns that the session may still work there until it expires.
+  The sign-in page shows **Waiting for the relay to confirm sign-out…** until the relay confirms or the request fails.
+  If the request fails, a warning replaces that message and says the session may still work at the relay until it expires.
   Every tab shares the browser's storage, so a tab whose session another tab signed out, or the relay ended there, ends it too and goes back to sign-in (`followOtherTabs` in `account/session.ts`).
   A sign-in in another tab leaves a tab's session as it is.
   A page the browser kept while its tab was at another site hears none of that, so when Back shows it again it keeps its session only while the browser's storage still holds that one, and goes back to sign-in otherwise (`pageshow`, in `followOtherTabs`).

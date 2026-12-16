@@ -197,7 +197,7 @@ describe("a wallet's secret from its ID", () => {
     await loaded()
     const { deleteSession } = await import('../src/account/account-api')
     const { signOut } = await import('../src/account/sign-in')
-    const { currentSession, signOutFailures, startSession } = await import('../src/account/session')
+    const { currentSession, signOutStatus, startSession } = await import('../src/account/session')
 
     vi.mocked(deleteSession).mockRejectedValueOnce(new Error('Offline'))
     const ending = signOut(addressSession)
@@ -206,7 +206,7 @@ describe("a wallet's secret from its ID", () => {
     await expect(ending).rejects.toThrow('Offline')
 
     expect(currentSession.value).toEqual(saffronSession)
-    expect(signOutFailures.value).toBeNull()
+    expect(signOutStatus.value).toBeNull()
   })
 
   // A session that expired, or was signed out in another tab, ends with nobody to hear it.
@@ -265,7 +265,7 @@ describe("a wallet's secret from its ID", () => {
     })
 
     try {
-      expect(endSession(addressSession)).toMatchObject({ browser: true })
+      expect(endSession(addressSession)).toEqual({ browserFailed: true, relay: null })
     } finally {
       removal.mockRestore()
     }

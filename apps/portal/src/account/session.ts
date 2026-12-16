@@ -18,8 +18,8 @@ const listKeyPattern = /^[A-Za-z0-9_-]{43}$/
 // The signed-in account, kept in this browser until it signs out or the relay ends the session.
 export const currentSession = signal<PortalSession | null>(storedSession())
 
-type SignOutFailures = { browser: boolean; relay: boolean }
-export const signOutFailures = signal<SignOutFailures | null>(null)
+type SignOutStatus = { browserFailed: boolean; relay: 'pending' | 'failed' | null }
+export const signOutStatus = signal<SignOutStatus | null>(null)
 
 export function signedInSession(): PortalSession {
   if (!currentSession.value) throw new Error(signInFirstMessage)
@@ -42,7 +42,7 @@ export function signedInWithSaffron(): boolean {
 
 export function startSession(session: PortalSession): void {
   localStorage.setItem(storageKey, JSON.stringify(session))
-  signOutFailures.value = null
+  signOutStatus.value = null
   currentSession.value = session
 }
 
@@ -55,7 +55,10 @@ export function onSessionEnd(listener: EndListener): void {
 }
 
 // Only the session that ended: another tab may have signed in again since.
-export function endSession(ended: PortalSession): SignOutFailures | null {
+export function endSession(
+  ended: PortalSession,
+  relay: SignOutStatus['relay'] = null,
+): SignOutStatus | null {
   const current = currentSession.value?.session === ended.session
   let failed = false
 
@@ -76,9 +79,9 @@ export function endSession(ended: PortalSession): SignOutFailures | null {
   if (!current) return null
 
   for (const listener of endListeners) clear(listener)
-  signOutFailures.value = { browser: failed, relay: false }
+  signOutStatus.value = { browserFailed: failed, relay }
 
-  return signOutFailures.value
+  return signOutStatus.value
 }
 
 // Every tab shares this browser's storage, so a session another tab signed out, or the relay ended

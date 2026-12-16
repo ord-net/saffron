@@ -3,7 +3,7 @@ import { portalOrigin } from '../config'
 import type { SignedIn, Signer } from '../signers/signer'
 import { deleteSession, postSignIn } from './account-api'
 import { keepSaffronWallets } from './saffron-wallets'
-import { endSession, type PortalSession, signOutFailures, startSession } from './session'
+import { endSession, type PortalSession, signOutStatus, startSession } from './session'
 
 // What the signing wallet shows, fresh for each sign-in, for this portal alone.
 export function freshSignInText(): string {
@@ -41,16 +41,19 @@ async function finishSignIn(
   startSession({ account, session, expiresAt, listKey, fingerprint })
 }
 
-// End this tab's session before asking the relay. A late failure belongs only to this sign-out.
+// End this tab's session before asking the relay. A late answer belongs only to this sign-out.
 export function signOut(session: PortalSession): Promise<void> {
-  const failures = endSession(session)
+  const status = endSession(session, 'pending')
   const ending = deleteSession(session)
 
-  ending.catch(() => {
-    if (failures && signOutFailures.value === failures) {
-      signOutFailures.value = { ...failures, relay: true }
-    }
-  })
+  function answered(relay: 'failed' | null) {
+    if (status && signOutStatus.value === status) signOutStatus.value = { ...status, relay }
+  }
+
+  ending.then(
+    () => answered(null),
+    () => answered('failed'),
+  )
 
   return ending
 }

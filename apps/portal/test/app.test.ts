@@ -58,8 +58,12 @@ describe('the portal app', () => {
     expect(root().textContent).toContain('Loading your wallets…')
   })
 
-  it('signs out of the tab and tells the user when the browser and the relay both fail', async () => {
-    const requests = vi.fn(async () => new Response(null, { status: 503 }))
+  it.each([204, 503])('keeps the browser warning as sign-out returns %i', async (status) => {
+    let answer = () => {}
+    const response = new Promise<Response>((resolve) => {
+      answer = () => resolve(new Response(null, { status }))
+    })
+    const requests = vi.fn(() => response)
 
     vi.stubGlobal('location', { origin: 'https://portal.saffron.money' })
     vi.stubGlobal('fetch', requests)
@@ -91,9 +95,14 @@ describe('the portal app', () => {
       expect.any(String),
       expect.objectContaining({ method: 'DELETE', keepalive: true }),
     )
-    expect(root().textContent).toContain("This browser couldn't clear all session data")
-    await vi.waitFor(() =>
-      expect(root().textContent).toContain("The relay didn't confirm sign-out"),
-    )
+    const browserWarning = "This browser couldn't clear all session data"
+    const pending = 'Waiting for the relay to confirm sign-out…'
+
+    expect(root().textContent).toContain(browserWarning)
+    expect(root().textContent).toContain(pending)
+    answer()
+    await vi.waitFor(() => expect(root().textContent).not.toContain(pending))
+    expect(root().textContent).toContain(browserWarning)
+    expect(root().textContent?.includes("The relay didn't confirm sign-out")).toBe(status === 503)
   })
 })
