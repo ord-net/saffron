@@ -275,6 +275,10 @@ export async function signCosign(
 
   const signatures = await cosignMiniscriptPlan(record, cosign.plan, cosign.path, lockedSince)
   await reserveLocalPayouts(cosign.network, cosign.plan.outputs, lockedSince)
+  requireUnlockedCoins(
+    accountStateFor(await loadWalletState(), record.id, cosign.network),
+    outpoints,
+  )
 
   return signatures
 }

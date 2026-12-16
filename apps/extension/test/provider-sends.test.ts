@@ -5,7 +5,11 @@ import { fakeBrowser } from 'wxt/testing/fake-browser'
 import { approvalView, approve, rejectApproval } from '../src/background/provider/approvals'
 import { disconnectedMessage, lockedMessage } from '../src/background/provider/connections'
 import { chainFailure } from '../src/background/provider/site-failures'
-import { lockedMeanwhileMessage, setOutpointLocked } from '../src/background/services/coin-control'
+import {
+  lockedMeanwhileMessage,
+  lockedMeanwhileProblem,
+  setOutpointLocked,
+} from '../src/background/services/coin-control'
 import {
   changeMovedMessage,
   checkActivityFirst,
@@ -28,6 +32,7 @@ import {
   call,
   connect,
   failureOf,
+  lockAfterSigning,
   openWindows,
   page,
   stopWatching,
@@ -144,18 +149,32 @@ describe('sendBitcoin', () => {
     expect(await answer).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('refuses a coin locked while the window was open', async () => {
+  it.each(['before approval', 'after signing'])('refuses a coin locked %s', async (when) => {
     const outpoint = await funded(100_000n)
     const { requestId } = await windowFor('sendBitcoin', {
       toAddress: externalAddress,
       satoshis: 10_000,
     })
 
-    await setOutpointLocked(outpoint, true)
+    if (when === 'before approval') await setOutpointLocked(outpoint, true)
+    else lockAfterSigning(outpoint)
+
     await expect(
       approve(requestId, { walletId: (await requireActiveWallet()).id }),
     ).rejects.toThrow(lockedMeanwhileMessage)
+    expect(broadcastCount()).toBe(0)
     await rejectApproval(requestId)
+  })
+
+  it('stops a popup send for a coin locked after signing', async () => {
+    const outpoint = await funded(100_000n)
+    const preview = await send('10000')
+    lockAfterSigning(outpoint)
+
+    await expect(confirmSend(preview.planId)).rejects.toThrow(
+      `${lockedMeanwhileProblem} ${popupReview.again}`,
+    )
+    expect(broadcastCount()).toBe(0)
   })
 
   it('refuses to sign if the site disconnects while Saffron reads its signing keys', async () => {

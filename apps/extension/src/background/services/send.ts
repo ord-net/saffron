@@ -64,7 +64,7 @@ import { requireSameSession, requireSession, watchForLock } from './session'
 import { coinKeys, wipeKeys } from './signing-keys'
 import { type ReviewPlace, StaleReviewError, staleError } from './stale-review'
 import { invalidateSync, readTransaction, recentSyncResult, type SyncResult } from './sync'
-import { requireActiveWallet, requireActiveWalletState } from './wallets'
+import { requireActiveWalletState } from './wallets'
 
 export type RequireSiteGrant = () => Promise<unknown>
 
@@ -237,7 +237,7 @@ export async function confirmPlan(
   const requireGrant =
     origin === undefined
       ? undefined
-      : () => requireActiveSite(pending.walletId, pending.network, origin)
+      : () => requireActiveSite(pending.walletId, pending.network, origin, inputsToCheck(pending))
   const signed =
     record.kind === 'miniscript'
       ? await signMiniscriptSend(record, pending, lockedSince, requireGrant)
@@ -248,8 +248,15 @@ export async function confirmPlan(
   const { esplora } = await chainClients(pending.network)
   await reserveLocalPayouts(pending.network, pending.plan.outputs, lockedSince)
   if (requireGrant) await requireGrant()
-  else if ((await requireActiveWallet()).id !== record.id)
-    throw staleError('The active wallet changed.', popupReview)
+  else {
+    const { state, record: active } = await requireActiveWalletState()
+    if (active.id !== record.id) throw staleError('The active wallet changed.', popupReview)
+    await requireNoNewLocks(
+      pending,
+      accountStateFor(state, active.id, pending.network),
+      popupReview,
+    )
+  }
   requireSameSession(lockedSince)
   requireServers()
   await broadcastTransaction(esplora, signed, checkActivityFirst)
@@ -345,18 +352,18 @@ async function requireUnspentCoins(pending: PendingPlan, place: ReviewPlace): Pr
   throw staleError(spentMeanwhileMessage, place)
 }
 
+function inputsToCheck(pending: PendingPlan): string[] {
+  const confirmed = new Set(pending.confirmedOutpoints)
+  return pending.plan.inputs.map(outpointOf).filter((outpoint) => !confirmed.has(outpoint))
+}
+
 // Changing a lock drops the popup's review, but not one built across the change, nor a site's.
 async function requireNoNewLocks(
   pending: PendingPlan,
   accountState: AccountState,
   place: ReviewPlace,
 ): Promise<void> {
-  const confirmed = new Set(pending.confirmedOutpoints)
-  const unconfirmed = pending.plan.inputs
-    .map(outpointOf)
-    .filter((outpoint) => !confirmed.has(outpoint))
-
-  if (!spendsLockedCoin(accountState, unconfirmed)) return
+  if (!spendsLockedCoin(accountState, inputsToCheck(pending))) return
 
   await place.drop()
   throw staleError(lockedMeanwhileProblem, place)

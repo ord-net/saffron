@@ -1125,7 +1125,7 @@ The field and its **Max** button are `AmountInput` in `packages/ui`, which the p
 - **Lock and unlock** a coin from its sheet.
   Only a coin no rule protects can be locked: one on the ordinals address, or a miniscript coin with inscriptions, is kept out of sends already.
   Locks are stored in the wallet's encrypted metadata, and changing one drops any send under review.
-  Confirming a send, Send's or a site's, also refuses one with a coin locked since its plan was built, which catches a lock that lands while Review is being built (`confirmableWallet`).
+  A send from the popup or a site checks for newly locked coins both when confirming the plan and after signing, just before broadcast (`confirmableWallet` and `confirmPlan`).
   It spares the coins a plan may spend locked: those the user picked and confirmed, an inscription's coin they asked to send, and those the send a bump replaces already spends (`confirmedOutpoints`).
   Backups don't carry them; BIP329 export writing them as `spendable: false` is planned (roadmap, After launch).
 - **Labels.** The sheet's **Add label** (or the label itself) edits the coin's label in place, up to 100 characters (`maximumCoinLabelLength`), and **Remove** clears it.
@@ -1543,6 +1543,7 @@ Built in milestones 3, 4 and 6:
     If an inscription goes to the signing wallet's own Bitcoin receive address, the window shows the inscription and destination without a lane warning or acknowledgment for that output, even if a contact lists the address as protected.
   - Saffron checks that its own sends have not reserved the change index.
     On approval it rechecks the coin locks and reservation and reads the change address from Esplora again.
+    After signing and reserving local payouts, it checks the proposal's inputs against the miniscript wallet's locks once more before releasing the signatures.
     It also refuses when a broadcast of Saffron's own spent one of the coins while the window was open, such as a send from the popup along a path the seed signs alone ("A coin this spends went out in another send meanwhile", `spentElsewhere`, **Pending spends** in section 7): Esplora may still list the coin, and cosigners could broadcast what Saffron signed to replace that send.
     A broadcast of this transaction, or of one the window said it replaces, doesn't count.
     It signs the engine's digests with the seed's keys on the path and returns the signatures that `collectSignatures` verifies.
@@ -2413,6 +2414,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   `pushTx` and `pushPsbt` likewise decode their one transaction, up to 1,000,000 characters, once the site holds its slot (`check` in `pushForSite`).
   A Legacy coin gets its funding transaction for the review (`withLegacyPreviousTransactions`), since the sync doesn't keep it and the coin's input can't be written without it.
   Approving checks the connection and the coins' locks again, takes each coin's key (`coinKeys`, as Send does), signs what the window showed and wipes the keys.
+  The final connection check uses the same wallet state to check the locks on the inputs the signatures commit to, including before a combined sign-and-broadcast request goes out.
   A signing-only request returns the signed PSBT in the site's encoding.
   For a combined sign-and-broadcast request or a separate `pushPsbt`, `finalTransactionOf` in `provider/psbt-handlers.ts` extracts the raw transaction from the finalized PSBT.
   Saffron keeps only the wallet address reservations needed to avoid reuse (section 6).

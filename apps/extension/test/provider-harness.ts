@@ -14,6 +14,8 @@ import {
 } from '../src/background/provider/approvals'
 import { providerHandlers } from '../src/background/provider/provider-handlers'
 import { wbipHandlers } from '../src/background/provider/wbip-handlers'
+import { setOutpointLocked } from '../src/background/services/coin-control'
+import * as payouts from '../src/background/services/local-payouts'
 import { requireActiveWallet } from '../src/background/services/wallets'
 
 export const origin = 'https://portal.example'
@@ -39,6 +41,18 @@ export function watchApprovalWindows(): void {
 export function stopWatching(): void {
   page.site.abort()
   vi.restoreAllMocks()
+}
+
+// The user locks an input after signing, as the last payout reservation finishes. WBIP
+// reserves once for signing and again after reviewing the transaction for broadcast.
+export function lockAfterSigning(outpoint: string, broadcast = false): void {
+  const reserve = payouts.reserveLocalPayouts
+  const reservation = vi.spyOn(payouts, 'reserveLocalPayouts')
+  if (broadcast) reservation.mockImplementationOnce(reserve)
+  reservation.mockImplementationOnce(async (...args) => {
+    await reserve(...args)
+    await setOutpointLocked(outpoint, true)
+  })
 }
 
 export function call(method: ProviderMethod, params: unknown, from = origin): Promise<unknown> {

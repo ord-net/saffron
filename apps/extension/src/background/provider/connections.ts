@@ -4,6 +4,7 @@ import { buildNetwork } from '../../config/network'
 import { backupFirstMessage } from '../../shared/miniscript-backup'
 import type { WalletNetwork } from '../../shared/wallet-types'
 import { WalletChangedError } from '../router'
+import { requireUnlockedCoins } from '../services/coin-control'
 import {
   chosenOrdinalsAddress,
   primaryOfSeveral,
@@ -84,7 +85,10 @@ export async function isUnlocked(): Promise<boolean> {
 
 // The active wallet, the network, and the sites connected to that wallet there.
 export async function activeSite(): Promise<ActiveSite> {
-  const state = await loadWalletState()
+  return activeSiteIn(await loadWalletState())
+}
+
+function activeSiteIn(state: WalletState): ActiveSite {
   const network = buildNetwork()
   const record = state.wallets.find((wallet) => wallet.id === state.activeWalletId) ?? null
   const sites = record ? accountStateFor(state, record.id, network).connectedSites : []
@@ -246,18 +250,22 @@ export function requireShownAccount(shown: string, account: string): void {
 export const disconnectedMessage =
   'This site was disconnected while this window was open. Reject this request.'
 
-// Approve against the wallet, network and connection from one read. Only Connect has no grant yet.
+// Check the grant and the coins the signatures commit to against the same wallet state.
 export async function requireActiveSite(
   walletId: string,
   network: WalletNetwork,
   origin?: string,
+  committedInputs?: readonly string[],
 ): Promise<WalletRecord> {
-  const active = await activeSite()
+  const state = await loadWalletState()
+  const active = activeSiteIn(state)
 
   if (!active.record || active.record.id !== walletId || active.network !== network) {
     throw switchedError()
   }
   if (origin !== undefined && !active.sites.includes(origin)) throw new Error(disconnectedMessage)
+  if (committedInputs)
+    requireUnlockedCoins(accountStateFor(state, walletId, network), committedInputs)
 
   return active.record
 }

@@ -303,7 +303,7 @@ Risks appear before signing. An invalid transaction, a request outside the walle
   Before signing, Saffron rechecks unindexed wallet inputs, including those signed earlier, and incomplete inscription data it fetched for other inputs.
   A changed review requires a fresh approval.
   User-locked inputs remain unavailable, and miniscript wallets use their own signing methods.
-  Locks are checked again on approval.
+  Saffron checks locks on approval, before releasing signatures and again before broadcasting a transaction it just signed.
 - **Its own fields.** Saffron writes its inputs' fields itself from its read (the coin, a Legacy coin's funding transaction, and the redeem script or Taproot internal key).
   It preserves the sequence, PSBTv2 lock times and opaque metadata, respects the requested sighash and refuses an input whose `witnessUtxo` claims another coin.
 - **What the signature commits to.** A site can request `ALL`, `SINGLE` or `NONE`, with or without `ANYONECANPAY`, or `DEFAULT` for Taproot.

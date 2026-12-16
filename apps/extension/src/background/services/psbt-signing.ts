@@ -567,7 +567,7 @@ export async function signReviewedPsbts(
   reviewed: readonly ReviewedPsbt[],
   ledger: LedgerSignatures | null = null,
   lockedSince = watchForLock(),
-): Promise<Uint8Array[]> {
+): Promise<{ signed: Uint8Array[]; committedInputs: string[] }> {
   const accountState = accountStateFor(await loadWalletState(), record.id, network)
   const coins = reviewed.flatMap(({ site }) => site.signing.map(({ coin }) => coin))
 
@@ -594,7 +594,7 @@ export async function signReviewedPsbts(
   // The site can immediately complete and broadcast a payment even when it requested a partial sighash.
   if (reviewed.some(({ site }) => site.commitment !== 'listing')) invalidateSync()
 
-  return signed
+  return { signed, committedInputs }
 }
 
 async function signedWithKeys(

@@ -63,7 +63,7 @@ Settings → **Portals** lists them, picks the default one, and removes one (Saf
   The window shows where the coins go, the fee, what leaves the wallet, the path, the keys that sign, the txid and any mempool transactions it replaces.
   A window loaded again, as after Saffron locked, reads and checks again.
   Saffron signs only the plan the window showed last, after checking its locks again, and that no send of its own spent one of the plan's coins meanwhile, but for a transaction the window said this one replaces.
-  Before returning its signatures, Saffron reserves local Bitcoin receive addresses paid by the proposal.
+  Before returning its signatures, Saffron reserves local Bitcoin receive addresses paid by the proposal and checks the coin locks again.
   If the review expires after ten minutes, the user must reject the request and start a fresh review from the portal.
 
 - `signInToPortal({ challenge })` resolves to `{ account, signature, listKey, fingerprint, wallets }`, for a site Saffron can trust as a portal (any other gets `-32602`).

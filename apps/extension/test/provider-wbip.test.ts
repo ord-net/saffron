@@ -23,7 +23,7 @@ import { maximumToSignInputs } from '../src/background/provider/psbt-params'
 import { ordServerFailure } from '../src/background/provider/site-documents'
 import { chainFailure } from '../src/background/provider/site-failures'
 import { connectedSites } from '../src/background/provider/site-list'
-import { setOutpointLocked } from '../src/background/services/coin-control'
+import { lockedMeanwhileMessage, setOutpointLocked } from '../src/background/services/coin-control'
 import { chooseOrdinalsAddress, newOrdinalsAddress } from '../src/background/services/receive'
 import { checkActivityFirst } from '../src/background/services/send'
 import { lock, unlock } from '../src/background/services/session'
@@ -38,6 +38,7 @@ import {
   callWbip,
   connect,
   failureOf,
+  lockAfterSigning,
   openWindows,
   origin,
   page,
@@ -462,6 +463,25 @@ describe('signing PSBTs', () => {
       expect.objectContaining({ method: 'POST' }),
     )
   })
+
+  it.each([false, true])(
+    'withholds a PSBT for a coin locked after signing (broadcast %s)',
+    async (broadcast) => {
+      const psbt = await spendPsbt()
+      const { txid, index } = Transaction.fromPSBT(base64.decode(psbt)).getInput(0)
+      const answer = callWbip('signPsbt', { psbt, broadcast })
+      const requestId = await waitingRequest(page.requests.length + 1)
+      await approvalView(requestId)
+      lockAfterSigning(`${hex.encode(txid ?? new Uint8Array())}:${index}`, broadcast)
+
+      await expect(
+        approve(requestId, { walletId: (await requireActiveWallet()).id }),
+      ).rejects.toThrow(lockedMeanwhileMessage)
+      expect(chain.requests.some((url) => url.endsWith('/tx'))).toBe(false)
+      await rejectApproval(requestId)
+      await answer.catch(() => undefined)
+    },
+  )
 
   // Asking the site again, as a window with a coin locked since says to, would pay twice.
   it('says a broadcast the server never answered may have gone out, and not to ask the site again, once a coin of it is locked', async () => {
