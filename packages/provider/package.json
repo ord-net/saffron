@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@saffron/miniscript": "link:../miniscript",
-    "@types/node": "24.19.2",
-    "tsdown": "0.23.7"
+    "@types/node": "24.19.4",
+    "tsdown": "0.23.9"
   }
 }

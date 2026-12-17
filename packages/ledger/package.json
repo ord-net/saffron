@@ -16,16 +16,16 @@
     "test:ledger": "vitest run --config vitest.ledger.config.ts"
   },
   "dependencies": {
-    "@ledgerhq/devices": "8.19.0",
+    "@ledgerhq/devices": "8.19.1",
     "@ledgerhq/hw-transport-webhid": "6.36.0",
-    "@ledgerhq/ledger-bitcoin": "0.3.1",
+    "@ledgerhq/ledger-bitcoin": "0.3.2",
     "@saffron/core": "workspace:*",
-    "@scure/base": "2.4.0",
+    "@scure/base": "2.5.1",
     "buffer": "6.0.3"
   },
   "devDependencies": {
     "@ledgerhq/hw-transport-node-speculos-http": "6.36.7",
-    "@scure/btc-signer": "2.4.1",
-    "@types/node": "24.19.2"
+    "@scure/btc-signer": "2.5.0",
+    "@types/node": "24.19.4"
   }
 }
