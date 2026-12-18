@@ -14,10 +14,15 @@ function directives(policy: string): Map<string, string> {
 }
 
 describe("the extension pages' policy", () => {
-  it('frames only the extension itself and blocks objects, base tags and form submissions', () => {
-    const policy = directives(extensionPagesPolicy())
+  it('limits assets to the extension while allowing requests to custom servers', () => {
+    const policy = directives(extensionPagesPolicy('build'))
 
+    expect(policy.get('default-src')).toBe("'none'")
     expect(policy.get('script-src')).toBe("'self' 'wasm-unsafe-eval'")
+    expect(policy.get('style-src')).toBe("'self'")
+    expect(policy.get('font-src')).toBe("'self'")
+    expect(policy.get('img-src')).toBe("'self'")
+    expect(policy.get('connect-src')).toBe("'self' https: http:")
     expect(policy.get('object-src')).toBe("'none'")
     expect(policy.get('frame-src')).toBe("'self'")
     expect(policy.get('base-uri')).toBe("'none'")
