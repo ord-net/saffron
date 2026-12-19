@@ -47,15 +47,14 @@ async function createWallet(
   return { paymentAddress, ordinalsAddress }
 }
 
-// Lists a parent's children as a collection of its own, with a floor and a sale today, and waits
-// until the API answers with it. The fake list then holds this collection only.
+// Lists a parent's children as a collection of its own, with a floor, and waits until the API
+// answers with it. The fake list then holds this collection only.
 async function listCollection(parentId: string): Promise<{ slug: string; name: string }> {
   const slug = `e2e-${randomBytes(4).toString('hex')}`
   const name = `Regtest ${slug.slice(4)}`
   const control: FakeControl = {
     list: [{ slug, name, type: 'parent', ids: [parentId] }],
     floors: { [slug]: floor },
-    sales: [{ slug, secondsAgo: 60 }],
   }
   const taken = await fetch(collectionFakesControlUrl, {
     method: 'PUT',
@@ -73,7 +72,7 @@ async function listCollection(parentId: string): Promise<{ slug: string; name: s
       },
       { timeout: 30_000 },
     )
-    .toMatchObject({ floor, sales30d: 1 })
+    .toMatchObject({ floor })
 
   return { slug, name }
 }

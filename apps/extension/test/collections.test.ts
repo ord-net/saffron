@@ -34,8 +34,8 @@ import {
 
 const wizardsParent = fakeInscriptionId('wizards parent')
 const quietParent = fakeInscriptionId('quiet parent')
-const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000, sales30d: 3 }
-const quiet = { slug: 'quiet', name: 'Quiet', floor: 90_000, sales30d: 0 }
+const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000 }
+const quiet = { slug: 'quiet', name: 'Quiet', floor: null }
 
 let chain: FakeChain
 let api: FakeCollections

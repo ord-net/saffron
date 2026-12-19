@@ -103,7 +103,7 @@ saffron/
       src/format/              status and timing wording
       src/ui/                  pages and components
     relay/                     Cloudflare Worker, one Durable Object per wallet's sealed events, one per portal account and one per backup lookup tag
-    api/                       Cloudflare Worker that answers the curated collections with their floors and sales, and the collection an inscription belongs to, from one Durable Object per network
+    api/                       Cloudflare Worker that answers the curated collections with their floors, and the collection an inscription belongs to, from one Durable Object per network
     site/                      saffron.money as one Worker of files: the homepage in home/ with its script in src/, and the VitePress config that publishes the guides in docs/ under /docs
   packages/
     core/                      pure TS domain, no browser APIs
@@ -946,7 +946,7 @@ interface OrdClient {      // ord server, Accept: application/json
 - **Collections and floor values.** Saffron groups a wallet's inscriptions by collection and values each group at its floor price, from a collections API of Saffron's own.
   Built are the API (`apps/api`), the protocol the two speak (`packages/chain/src/collections.ts`), the service worker's side, which asks the API and keeps what it answers with the snapshot, and the popup's: Home's Inscriptions tab, a collection's screen and the switch in Settings.
   The hosted API that mainnet builds will ask is planned ([roadmap.md](roadmap.md), Phase 6): a mainnet build names no API yet, so it asks none and shows no switch.
-  - `GET /collections/<network>` answers the catalog: a `version`, `asOf` (when the API last read floors and sales, in Unix seconds), and each collection's `slug`, `name`, `floor` in SATS (null while nothing is listed) and `sales30d`, the sales of its inscriptions over the last 30 days.
+  - `GET /collections/<network>` answers the catalog: a `version`, `asOf` (when the API read the floor it has kept longest, in Unix seconds, so every floor is at least that fresh), and each collection's `slug`, `name` and `floor` in SATS (null while nothing is listed).
   - `POST /collections/<network>/members` takes 1 to 100 inscriptions, each an `id` with the `parents` the wallet's own ord server lists for it (the first 8, as the ord client keeps them), and answers a `version` and, in the order asked, each one's collection slug or null.
     The API owns the rule that decides membership, so the wallet has none of its own.
     The body is sent as `text/plain`, which a browser posts to another origin without a preflight.
@@ -963,7 +963,7 @@ interface OrdClient {      // ord server, Accept: application/json
     An inscription's parents arrive with its number (**Inscriptions**, above), so one whose number isn't read yet waits, and counts as unchecked.
     Members answered from another version than the catalog's, or with a collection the catalog doesn't list, fail the read.
     One read runs at a time for a wallet and network, and a second request shares it, so an inscription a sync found meanwhile is asked about at the next request.
-  - **What the snapshot keeps** (`WalletSnapshot.collections`, `SnapshotCollections` in `shared/wallet-types.ts`): the `version`, the catalog's `asOf`, when Saffron asked, each inscription's answer by ID, a group for each collection the wallet holds (its name, floor, `sales30d`, count and value), the groups' total, and how many inscriptions are unchecked.
+  - **What the snapshot keeps** (`WalletSnapshot.collections`, `SnapshotCollections` in `shared/wallet-types.ts`): the `version`, the catalog's `asOf`, when Saffron asked, each inscription's answer by ID, a group for each collection the wallet holds (its name, floor, count and value), the groups' total, and how many inscriptions are unchecked.
     So a popup has the groups and values before any request.
     A sync builds its snapshot without them, and the store gives it what the snapshot before it kept, for the inscriptions the wallet still holds, counted and valued again (`carriedCollections`), in the turn that stores it.
     A read's answer is written onto the snapshot as it is by then (`updateCollections`), so a sync and a read never overwrite each other.
@@ -972,35 +972,35 @@ interface OrdClient {      // ord server, Accept: application/json
     A read forgotten once its members requests have left lets the ones still waiting go out, up to 1,000 inscriptions in all, and keeps none of their answers.
     A read's answer is written without weighing the snapshots kept together, which a sync's store does (section 13), so the other snapshots stay until the next sync however much the answer adds.
   - **Value** (`shared/collection-value.ts`).
-    A group's value is its floor times the inscriptions the wallet holds in it, and the total is the sum of the groups' values.
-    A floor counts only when the collection has one and at least one of its inscriptions sold in the last 30 days (`floorCounts`): a floor is what a seller asks, and without a sale nothing says anyone pays near it.
-    A group whose floor doesn't count has no value and adds nothing to the total.
+    A group's value is its floor times the inscriptions the wallet holds in it (`groupedCollections`), and the total is the sum of the groups' values.
+    A group whose collection has nothing listed has no value and adds nothing to the total.
+    A floor is what the cheapest listing asks, and nothing says anyone pays it: the API reads no sales to weigh a floor against, so one high listing in a collection that rarely sells raises the total.
   - **In the popup.** Home (for a wallet that holds inscriptions), its **Inscriptions** tab (`InscriptionsTab`), and a collection's screen ask for a read as they open and after every sync they see (`useCollections` in `ui/hooks/collections.ts`, `requestCollections` in `ui/stores/collections.ts`); whether one is due is the service worker's to say.
     Home, kept behind another screen (section 4, **Screens**), asks for none until it is back in front.
     Both draw from the snapshot, so the groups and values the last read left show before any request.
     Where the tab leaves out inscriptions on other protected addresses (section 6, **Home's inscriptions**), the groups are counted and valued again for the ones it lists (`listedCollections` in `ui/stores/inscriptions.ts`, with `carriedCollections`), so a row's count, a collection's screen and the total match the tiles.
-    Each collection the wallet holds is a row (`CollectionRows`): the first of its inscriptions the wallet lists, its name, how many the wallet holds, and their value, or **No floor price** or **No sales in 30 days** where it has none.
+    Each collection the wallet holds is a row (`CollectionRows`): the first of its inscriptions the wallet lists, its name, how many the wallet holds, and their value, or **No floor price** where it has none.
     A row says **Payment** beside the count when one of its inscriptions is on a payment address, as that inscription's tile does (section 6), since the row stands for the tiles and what the API answers must not hide the mark.
     Over the rows, **Estimated floor value** shows the total (`CollectionBar`), and at its end, once the wallet holds two collections, the order menu: **Value**, which is the default and puts the groups with no value last, **Name** or **Count** (`sortCollections`), kept under `pageKeys.collectionSort`.
     The value is an estimate from what sellers ask, so it stands on the tab and never in the balance.
     While some inscriptions are unchecked, a line under the total says how many it leaves out.
     **Other inscriptions** heads the tiles of the inscriptions in no collection, and rows and tiles together draw the list's first 100 (`useFirstRows`).
-    A row opens the collection's screen (`CollectionScreen`, the screen `collection`): **Inscriptions**, **Floor price**, **Sales in 30 days**, **Estimated value**, and the tiles of what the wallet holds of it.
+    A row opens the collection's screen (`CollectionScreen`, the screen `collection`): **Inscriptions**, **Floor price** (**None listed** with nothing listed), **Estimated value** when it has a floor, and the tiles of what the wallet holds of it.
     Once the wallet holds none of it, the screen says so.
-    Floors more than an hour old when a page draws show as no value (`valuesAreCurrent`): the rows stay, the bar counts the collections, and a collection's screen leaves out its floor, sales and value.
+    Floors more than an hour old when a page draws show as no value (`valuesAreCurrent`): the rows stay, the bar counts the collections, and a collection's screen leaves out its floor and value.
     With no collection held, with collections switched off or with no answer kept, the tab is the grid of every inscription.
     After a read that failed it is that grid under a card, **Saffron couldn't read collections**, with the reason and **Try again** (`CollectionsErrorCard`), and nothing else in the popup changes.
     Settings has **Collections**, with **Group inscriptions** **On** or **Off** and a line that says what the API is sent, in a build that names an API for the network (`hasCollectionsApi`).
     Off, or on a network whose build names none, the pages request no read, the service worker asks nothing, and the popup shows nothing of what was kept, a failure's card included.
   - **The API** (`apps/api`) is a Cloudflare Worker that answers for one network, the one its `NETWORK` names, and 404 for the other and for every other path.
-    One Durable Object per network (`CollectionIndex`, with SQLite storage) keeps the collections, each gallery's items, and the floors and sales, caches the serialized catalog JSON in memory (invalidated in `commit`), and reads them again on an alarm that the first request sets.
+    One Durable Object per network (`CollectionIndex`, with SQLite storage) keeps the collections, each gallery's items and the floors, caches the serialized catalog JSON in memory (cleared in `readMarket`, the one place that writes what it holds), and reads them again on an alarm that the first request sets.
     It answers any origin (`Access-Control-Allow-Origin: *`), since the list is public and what a wallet asks about is its own, and every answer carries `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`, a 404 too.
     Until it has read everything once, both paths answer 503 with `{"error": "The collections aren't read yet."}`.
     A members request over 128 KiB gets 413 and one that isn't 1 to 100 well-formed inscriptions 400; answering one writes nothing.
   - **The curated list.** The collections are `collections.json` of [TheWizardsOfOrd/ordinals-collections](https://github.com/TheWizardsOfOrd/ordinals-collections) (`curatedListUrl` in `apps/api/src/catalog.ts`), read every 10 minutes (`REFRESH_SECONDS`) with `If-None-Match`, so an unchanged list is a 304.
     An entry is a `parent` collection, whose members are the children of the parent inscriptions it lists, a `gallery`, whose members are the items its gallery inscription lists, or a `multi_gallery`, with several galleries.
     `parseCuratedList` checks every entry (a slug and a name as the protocol allows them, 1 to 100 inscription IDs, no slug twice), and one bad entry refuses the whole list, since a list read in part would drop collections without a word; the list in use stays.
-    A list with no collection is refused the same way, and so is one with more than 2,400 (`maximumCuratedCollections`), which is as many as one round can read the floors of.
+    A list with no collection is refused the same way, and so is one with more than 5,000 (`maximumPricedCollections` in `src/market.ts`), since a round reads a floor for each.
   - **Galleries.** ord lists an inscription's parents but can't say which galleries list it, so the API reads each gallery inscription from ord (`properties.gallery` of `GET /inscription/<id>`, `galleryItemsOf` in `src/galleries.ts`) and keeps its items.
     It reads each once, since an inscription never changes: up to 25 a round, a round every 2 seconds while some are left, each answer to 16 MiB and within 15 seconds.
     A gallery ord lists no items for, or lists something that isn't an inscription for, is an error, never an empty collection, and the rest wait for the next round.
@@ -1009,30 +1009,35 @@ interface OrdClient {      // ord server, Accept: application/json
     An inscription belongs to a collection that lists one of the parents sent with it, or that lists a gallery it is an item of.
     When several claim it, a parent collection comes before a gallery and a gallery before a `multi_gallery` (the order of `curatedKinds`), and among equals the slug that sorts first (`pickCollection`).
     `version` is the first 32 hex characters of SHA-256 over `membershipRuleVersion` and the hash of the list in use (`versionOf`), so it changes with either.
-  - **Floors and sales** come from ord.net's API (`marketApiUrl` in `src/market.ts`), which answers only with a key.
+  - **Floors** come from ord.net's partner API (`marketApiUrl` in `src/market.ts`), which answers only with a key ord.net issues.
     The key is the Worker's secret `MARKET_API_KEY`, sent as a bearer token; no wallet is sent it, and no error or log holds it.
-    The API reads ord.net's feed of all sales newest first, 100 a page (`GET /sales`), until a page holds a sale it already keeps, a sale older than 30 days, or the feed's end, then every collection's floor, 100 slugs a request (`GET /collection-stats/floors`, up to 4 batches at a time).
-    A collection ord.net doesn't know has no floor, and a floor that isn't a whole number of SATS, or is more than every bitcoin, refuses the read (`isCollectionFloor`).
-    The feed holds every sale ord.net knows, so a sale of an inscription in no collection, or in one whose slug the list could never hold, is kept as a sale in none; a sale with no ID or no time, or with a collection described any other way than by a slug, refuses the page.
-    ord.net allows 30 reads a minute, so a round makes at most 25 (`maximumMarketReadsPerRound`), and a first read of 30 days of sales that needs more goes on from the cursor it kept, a round every 70 seconds (`MARKET_PACE_SECONDS`).
-    A cursor ord.net no longer takes (a 400) drops what that pass read, and the next pass starts over.
-    `sales30d` is the number of kept sales under the collection's slug that are less than 30 days old.
-    A month of sales is far more rows than the list has collections, and the object answers nothing while a statement runs, so the count, the expiry sweep (`sales_by_sold_at`) and the lookup of a page's sales find their rows by an index (`countSalesStatement` and `keptSalesStatement` in `src/schema.ts`, whose plans `schema.test.ts` checks).
-  - **One list at a time.** A new list is staged, and applied only once every gallery it lists is indexed, in the one transaction that also writes the floors and sales just read and `asOf` (`commit` in `src/collection-index.ts`).
-    So a catalog and the answers about members always come from one list, and each floor from the read `asOf` names.
+    A round asks for every collection's floor, a request each (`GET /collections/<slug>/floor`), 6 at a time and none after one that failed (`floorsOf`).
+    An answer without `floorPriceSats` is a collection with nothing listed, and a collection ord.net doesn't know (a 404), or whose slug it refuses (a 400), has no floor either.
+    Any other status fails the round, and so does an answer that names no collection, or whose floor isn't a whole number of SATS or is more than every bitcoin (`isCollectionFloor`).
+    The API keeps each floor with when its round began (the table `floors`), and a round that failed keeps the floors it did read, those asked for alongside the one that failed too.
+    A round is over a thousand requests, so one that fails once in a thousand would refuse most rounds whole.
+    Each round reads first the floors read longest ago (`slugsToPrice`), so those a failed round didn't reach are the next round's first.
+    `asOf` is the oldest of those times among the list in use, and stays where it was while a collection's floor can't be read.
+    A round in which ord.net knows none of the collections it answered about keeps nothing: were its floors to move to another path, every collection would otherwise lose its floor without a word.
+    ord.net allows a key 6,000 reads a minute, more than the 5,000 collections a list may hold (`maximumPricedCollections`), so a round stays within a minute's reads however fast they go.
+    All of a round's floors have 5 minutes and each request 15 seconds, so a round, with its list and galleries, ends within the 15 minutes an alarm has, and what those 5 minutes didn't reach waits for the next.
+    The API reads no sales, since the partner API serves none.
+  - **One list at a time.** A new list is staged, and applied only once every gallery it lists is indexed and each of its collections has a floor read, in the transaction that keeps a round's floors (`readMarket` in `src/collection-index.ts`).
+    So a catalog and the answers about members always come from one list, and every floor in it was read at `asOf` or later.
   - **Failures.** The list, the galleries and the market each fail on their own: the round logs the step and its error, and nothing is tried twice in a round.
     The list and the market are due again a refresh later, and the galleries left are read in the next round.
     The API goes on answering what it last wrote, with its true `asOf`, and it is the wallet that refuses floors more than an hour old.
+    A collection ord.net fails for every time is among the first each round asks about, so a round reads only the few floors asked for alongside it, and `asOf` stays at that collection's last read: after an hour wallets show no value for any.
   - **What the API learns.** A members request holds the IDs of inscriptions and of their parents, and arrives from the wallet's IP address: enough to link the inscriptions of one wallet.
     The API keeps none of it: it logs no request (`invocation_logs` is off in `wrangler.jsonc`), no answer repeats what was asked, and a lookup writes nothing.
     Nothing it answers can be checked against the chain, so a wallet may only label and value what it already shows with it, never decide what it holds or may spend.
   - **Running it.** `pnpm --filter @saffron/api dev` runs the API for regtest on `http://127.0.0.1:8789` (`scripts/dev.sh`), reading its galleries from the regtest ord.
-    Regtest has no curated list and no market, so the run reads both from fakes that `pnpm --filter @saffron/api dev:fakes` serves on 8790 (`test/serve-fakes.ts`): the ones the API's tests use (`test/fakes.ts`), which ask for the key, allow 30 reads a window and page sales as ord.net does, and take what they serve from `PUT /control`.
-    They start with one collection that holds nothing, since the API refuses an empty list and answers 503 until it has read one, and count the market's 30 reads over 2 seconds, as often as this API reads.
+    Regtest has no curated list and no market, so the run reads both from fakes that `pnpm --filter @saffron/api dev:fakes` serves on 8790 (`test/serve-fakes.ts`): the ones the API's tests use (`test/fakes.ts`), which ask for the key and answer a collection's floor as ord.net does, and take what they serve from `PUT /control`.
+    They start with one collection that holds nothing, since the API refuses an empty list and answers 503 until it has read one.
     `pnpm test:e2e` starts both (`playwright.config.ts`), and `e2e/collections.spec.ts` lists the children of a parent it inscribes (`infra/regtest/scripts/inscribe-child.sh`) as a collection under a slug of its own, since the API keeps what it read between runs (`apps/api/.wrangler/regtest`) and the fakes don't.
     `pnpm --filter @saffron/api deploy:worker` deploys the mainnet API.
     A first deploy takes the key from a file kept out of the repository, `deploy:worker --secrets-file <file>` with the line `MARKET_API_KEY=<key>`, and later ones keep it; `secrets.required` in `wrangler.jsonc` stops a deploy without it.
-    It needs the Workers Paid plan: a round reads up to 51 addresses where the Free plan allows 50, and indexing mainnet's galleries writes several hundred thousand rows where the Free plan allows 100,000 a day.
+    It needs the Workers Paid plan: a round makes a request for each collection's floor, up to 5,026 with its list and galleries, where the Free plan allows 50 and the Paid plan 10,000, and indexing mainnet's galleries writes several hundred thousand rows where the Free plan allows 100,000 a day.
     No request to the API is rate limited yet (planned, before a hosted one is named in a build).
 - **Lost broadcasts.** If a broadcast fails or its response is lost, Saffron asks Esplora for the transaction, and treats it as sent if what comes back has the same txid.
   Only an HTTP 400 carrying Esplora's `sendrawtransaction RPC error:` counts as a refusal.

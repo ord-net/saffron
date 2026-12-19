@@ -7,9 +7,8 @@ import { marketApiUrl } from './market'
 export type Env = {
   COLLECTIONS: DurableObjectNamespace<CollectionIndex>
   NETWORK: string
-  // Numbers in wrangler.jsonc, and text when a run sets them with --var.
+  // A number in wrangler.jsonc, and text when a run sets it with --var.
   REFRESH_SECONDS: number | string
-  MARKET_PACE_SECONDS: number | string
   MARKET_API_KEY?: string
   // Where the curated list, the market and ord are read from, when not from their own addresses.
   // Regtest has no list and no market of its own, so a regtest run names both.
@@ -24,7 +23,6 @@ export type Settings = {
   marketApiKey: string
   ordUrl: string
   refreshMilliseconds: number
-  marketPaceMilliseconds: number
 }
 
 export function networkOf(env: Env): BuildNetwork {
@@ -51,7 +49,6 @@ export function settingsOf(env: Env): Settings {
     marketApiKey: env.MARKET_API_KEY,
     ordUrl: env.ORD_URL ?? defaultEndpoints[network].ordUrl,
     refreshMilliseconds: secondsOf(env.REFRESH_SECONDS, 'REFRESH_SECONDS') * 1_000,
-    marketPaceMilliseconds: secondsOf(env.MARKET_PACE_SECONDS, 'MARKET_PACE_SECONDS') * 1_000,
   }
 }
 

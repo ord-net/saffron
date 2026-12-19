@@ -4,7 +4,6 @@ export type CollectionInfo = {
   slug: CollectionSlug
   name: string
   floor: number // estimated floor price in SATS
-  sales30d: number
 }
 
 export type Inscription = {
@@ -22,25 +21,21 @@ export const collectionCatalog: Record<CollectionSlug, CollectionInfo> = {
     slug: 'taproot-wizards',
     name: 'Taproot Wizards',
     floor: 21500000,
-    sales30d: 14,
   },
   omb: {
     slug: 'omb',
     name: 'Ordinal Maxi Biz',
     floor: 6800000,
-    sales30d: 29,
   },
   nodemonkes: {
     slug: 'nodemonkes',
     name: 'NodeMonkes',
     floor: 5200000,
-    sales30d: 41,
   },
   'bitcoin-puppets': {
     slug: 'bitcoin-puppets',
     name: 'Bitcoin Puppets',
     floor: 3900000,
-    sales30d: 63,
   },
 }
 

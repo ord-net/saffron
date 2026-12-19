@@ -1,5 +1,5 @@
 import { isCollectionName, isCollectionSlug, isInscriptionId } from '@saffron/chain'
-import { maximumFloorSlugs, maximumMarketReadsPerRound } from './market'
+import { maximumPricedCollections } from './market'
 
 // The curated list: collections.json of TheWizardsOfOrd/ordinals-collections. Each collection is
 // the children of the parents it lists, or the items of the gallery inscriptions it lists.
@@ -16,9 +16,6 @@ export type CuratedKind = (typeof curatedKinds)[number]
 // `ids` are the parents of a parent collection, and the galleries of the other two kinds.
 export type CuratedCollection = { slug: string; name: string; kind: CuratedKind; ids: string[] }
 
-// As many collections as one round can read the floors of, with a read left for the sales.
-export const maximumCuratedCollections = (maximumMarketReadsPerRound - 1) * maximumFloorSlugs
-
 const maximumIdsPerCollection = 100
 
 // The list, when it has a collection, every entry in it is well formed and no slug comes twice.
@@ -27,7 +24,7 @@ const maximumIdsPerCollection = 100
 export function parseCuratedList(text: string): CuratedCollection[] | null {
   const entries = parsedList(text)
 
-  if (!entries || entries.length === 0 || entries.length > maximumCuratedCollections) return null
+  if (!entries || entries.length === 0 || entries.length > maximumPricedCollections) return null
 
   const collections = entries.flatMap((entry) => collectionOf(entry) ?? [])
   const slugs = new Set(collections.map((collection) => collection.slug))

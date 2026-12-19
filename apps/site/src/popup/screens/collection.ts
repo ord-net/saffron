@@ -33,7 +33,6 @@ export function collection(state: State, wallet: Wallet): string {
       ${facts([
         ['Inscriptions', group.count.toLocaleString('en-US')],
         ['Floor price', bitcoin(group.floor)],
-        ['Sales in 30 days', group.sales30d.toLocaleString('en-US')],
         ['Estimated value', bitcoin(group.value)],
       ])}
       ${tiles(held)}

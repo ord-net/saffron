@@ -9,12 +9,11 @@ import { useCollections } from '../../hooks/collections'
 import { useFirstRows } from '../../hooks/first-rows'
 import { collectionsFailure, valuesAreCurrent } from '../../stores/collections'
 import { listedCollections, listedInscriptions } from '../../stores/inscriptions'
-import { CollectionValue } from './home/collection-list'
 
 export const collectionGoneMessage = 'This wallet holds no inscription of this collection now.'
 
-// One collection: what the wallet holds of it among the inscriptions Home lists, its floor and
-// their value, and the inscriptions.
+// One collection: what the wallet holds of it among the inscriptions Home lists, its floor, their
+// value when it has one, and the inscriptions.
 export function CollectionScreen({ slug }: { slug: string }) {
   const kept = listedCollections.value
   const inscriptions = listedInscriptions.value.inscriptions
@@ -51,14 +50,11 @@ export function CollectionScreen({ slug }: { slug: string }) {
             <Fact label="Floor price">
               {group.floor === null ? 'None listed' : <Bitcoin sats={BigInt(group.floor)} />}
             </Fact>
-            <Fact label="Sales in 30 days">{group.sales30d.toLocaleString('en-US')}</Fact>
-            <Fact label="Estimated value">
-              {group.value === null ? (
-                <CollectionValue group={group} />
-              ) : (
+            {group.value !== null && (
+              <Fact label="Estimated value">
                 <Bitcoin sats={BigInt(group.value)} />
-              )}
-            </Fact>
+              </Fact>
+            )}
           </>
         )}
       </FactList>

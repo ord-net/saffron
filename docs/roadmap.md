@@ -259,8 +259,8 @@ Home's Inscriptions tab groups a wallet's inscriptions by collection, values eac
 
 - **Collections.** The curated list is [TheWizardsOfOrd/ordinals-collections](https://github.com/TheWizardsOfOrd/ordinals-collections), whose collections are each the children of a parent inscription or the items of a gallery inscription.
   ord lists an inscription's parents but can't say which galleries list it, so a collections API of Saffron's own (`apps/api`, a Cloudflare Worker) indexes the galleries and answers which collection an inscription belongs to.
-- **Floor values.** The API reads each collection's floor and its sales from ord.net and serves them with the list.
-  A floor counts toward a value only when the collection had a sale in the last 30 days.
+- **Floor values.** The API reads each collection's floor from ord.net's partner API, with a key ord.net issues, and serves them with the list.
+  A group is valued at its floor whenever its collection has one: the partner API serves no sales, so no rule asks for a recent one.
 - **In the wallet.** On by default on mainnet, with a switch in Settings; off, Saffron asks the API nothing.
   The value is an estimate, shown apart from the balance.
 
@@ -268,11 +268,12 @@ Home's Inscriptions tab groups a wallet's inscriptions by collection, values eac
 
 ### Status
 
-- Built: the ord client reads each inscription's parents; the protocol the wallet and the API speak, with its checks and client, is in `packages/chain/src/collections.ts`; and the API (`apps/api`) answers it, from the curated list, ord's galleries and ord.net's floors and sales, with a local one for regtest ([architecture.md](architecture.md), **Collections and floor values** in section 7).
+- Built: the ord client reads each inscription's parents; the protocol the wallet and the API speak, with its checks and client, is in `packages/chain/src/collections.ts`; and the API (`apps/api`) answers it, from the curated list, ord's galleries and ord.net's floors, with a local one for regtest ([architecture.md](architecture.md), **Collections and floor values** in section 7).
 - Built too: the service worker asks the API about the active wallet's inscriptions when a page requests it, values each group, and keeps the answer with the snapshot, across syncs, locks and browser restarts.
 - Built too: Home's Inscriptions tab shows a row for each collection with its value, the total as **Estimated floor value**, an order by value, name or count, and the inscriptions in no collection under them; a row opens the collection's screen; a read that failed shows a card over the plain grid; and Settings has the switch.
 - Built too: `e2e/collections.spec.ts` passes on regtest against the local API and its fakes (a child comes from `infra/regtest/scripts/inscribe-child.sh`): the children of a listed parent show under their collection with their value, with the switch off Saffron asks no collections API, and with the API down a send goes out, the tab says why collections are missing, and **Try again** reads them.
 - Planned: the hosted API that mainnet builds will ask.
+  It waits for the Worker's first deploy, with its partner key as `MARKET_API_KEY`.
   Until a build names one, mainnet asks none and shows no switch.
 
 ## Before public launch

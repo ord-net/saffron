@@ -41,7 +41,6 @@ export type CollectionGroup = {
   name: string
   count: number
   floor: number
-  sales30d: number
   value: number
   cover: HeldInscription
 }
@@ -171,7 +170,6 @@ export function collectionsOf(
         name: info.name,
         count: 1,
         floor: info.floor,
-        sales30d: info.sales30d,
         value: info.floor,
         cover: item,
       })

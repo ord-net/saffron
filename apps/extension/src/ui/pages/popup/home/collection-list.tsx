@@ -10,7 +10,7 @@ import {
   type CollectionSort,
   collectionSortLabels,
   collectionSorts,
-  unvaluedReason,
+  unvaluedLabel,
 } from '../../../format/collection-order'
 import { navigate } from '../../../stores/navigation'
 import { homeListClass, homeRowClass, homeRowItemClass } from './home-row'
@@ -98,9 +98,9 @@ export function CollectionRows({ groups, held, valued }: CollectionRowsProps) {
   )
 }
 
-export function CollectionValue({ group }: { group: CollectionGroup }) {
+function CollectionValue({ group }: { group: CollectionGroup }) {
   if (group.value === null) {
-    return <span class="shrink-0 text-xs text-content-muted">{unvaluedReason(group)}</span>
+    return <span class="shrink-0 text-xs text-content-muted">{unvaluedLabel}</span>
   }
 
   return <CoinAmount sats={BigInt(group.value)} />

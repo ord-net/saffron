@@ -74,7 +74,7 @@ Regtest is for the tests alone: `pnpm test:e2e` builds an extension and a portal
 apps/extension     WXT + Preact + Tailwind v4 extension
 apps/portal        static web app where cosigners set up miniscript wallets
 apps/relay         Cloudflare Worker that serves the portal and keeps its wallets' sealed events, accounts and backup index
-apps/api           Cloudflare Worker that answers the curated collections, their floors and sales, and each inscription's collection
+apps/api           Cloudflare Worker that answers the curated collections, their floors, and each inscription's collection
 apps/site          saffron.money homepage and VitePress docs site as one Cloudflare Worker
 packages/core      keys, derivation, addresses, UTXO protection, transactions (no browser APIs)
 packages/chain     Esplora and ord clients, endpoint health

@@ -4,8 +4,8 @@ import { type BuildNetwork, buildNetworks } from './default-endpoints'
 import { defaultFetcher, type Fetcher, joinUrl, parsedObject, serverAnswer } from './http'
 import { isInscriptionId, maximumParentsKept } from './ord'
 
-// Saffron's collections API (`apps/api`): the curated collections, each with its floor price and how
-// many of its inscriptions sold in the last 30 days, and the collection an inscription belongs to.
+// Saffron's collections API (`apps/api`): the curated collections, each with its floor price, and
+// the collection an inscription belongs to.
 // The API owns the rule that decides membership. A wallet sends each inscription's ID with the
 // parents its own ord server lists for it. Nothing the API answers can be checked against the chain,
 // so it only ever labels and values what the wallet already shows.
@@ -15,11 +15,10 @@ export type CollectionSummary = {
   slug: string
   name: string
   floor: number | null
-  sales30d: number
 }
 
-// `asOf` is when the API last read floors and sales, in Unix seconds. `version` changes whenever
-// its answer about any inscription's collection could.
+// `asOf` is when the API read the floor it has kept longest, in Unix seconds, so every floor is at
+// least that fresh. `version` changes whenever its answer about any inscription's collection could.
 export type CollectionCatalog = {
   version: string
   asOf: number
@@ -42,7 +41,7 @@ export const maximumCollectionNameLength = 128
 export const maximumCatalogBytes = 4 * 1024 * 1024
 export const maximumMembersRequestBytes = 128 * 1024
 export const maximumMembersAnswerBytes = 64 * 1024
-// Floors and sales the API read longer ago than this aren't shown as a value.
+// Floors the API read longer ago than this aren't shown as a value.
 export const maximumFloorAgeSeconds = 3_600
 export const staleFloorsMessage = "The collections server's floor prices are out of date."
 
@@ -225,12 +224,11 @@ function isVersion(value: unknown): value is string {
 function summaryOf(value: unknown): CollectionSummary | null {
   if (typeof value !== 'object' || value === null) return null
 
-  const { slug, name, floor, sales30d } = value as Record<string, unknown>
+  const { slug, name, floor } = value as Record<string, unknown>
 
-  if (!isCollectionSlug(slug) || !isCollectionName(name) || !isCount(sales30d)) return null
-  if (!isCollectionFloor(floor)) return null
+  if (!isCollectionSlug(slug) || !isCollectionName(name) || !isCollectionFloor(floor)) return null
 
-  return { slug, name, floor, sales30d }
+  return { slug, name, floor }
 }
 
 function lookupOf(value: unknown): MemberLookup | null {

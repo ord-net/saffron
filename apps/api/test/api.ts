@@ -28,12 +28,10 @@ export type RunningApi = {
 
 // The Worker as wrangler.jsonc sets it up, reading fakes of all it reads, every second.
 export async function startApi(
-  options: { vars?: Record<string, unknown>; marketWindowMilliseconds?: number } = {},
+  options: { vars?: Record<string, unknown> } = {},
   prepare: (upstreams: FakeUpstreams) => void = () => undefined,
 ): Promise<RunningApi> {
-  const upstreams = await startFakeUpstreams({
-    marketWindowMilliseconds: options.marketWindowMilliseconds ?? 900,
-  })
+  const upstreams = await startFakeUpstreams()
 
   prepare(upstreams)
 
@@ -49,7 +47,6 @@ export async function startApi(
           MARKET_URL: upstreams.marketUrl,
           MARKET_API_KEY: upstreams.apiKey,
           REFRESH_SECONDS: 1,
-          MARKET_PACE_SECONDS: 1,
           ...options.vars,
         },
       },

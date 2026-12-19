@@ -1,31 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { carriedCollections, floorCounts, groupedCollections } from '../src/shared/collection-value'
+import { carriedCollections, groupedCollections } from '../src/shared/collection-value'
 import type { SnapshotCollections } from '../src/shared/wallet-types'
 import { snapshotInscription } from './popup-render'
 
-const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000, sales30d: 3 }
-const quiet = { slug: 'quiet', name: 'Quiet', floor: 90_000, sales30d: 0 }
-const unlisted = { slug: 'unlisted', name: 'Unlisted', floor: null, sales30d: 4 }
+const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000 }
+const quiet = { slug: 'quiet', name: 'Quiet', floor: 90_000 }
+const unlisted = { slug: 'unlisted', name: 'Unlisted', floor: null }
 const collections = new Map([wizards, quiet, unlisted].map((listed) => [listed.slug, listed]))
 
 function held(...ids: string[]) {
   return ids.map((id) => snapshotInscription({ id }))
 }
 
-describe('a floor', () => {
-  it('counts toward a value when the collection sold in the last 30 days', () => {
-    expect(floorCounts(wizards)).toBe(true)
-    expect(floorCounts({ ...wizards, sales30d: 1 })).toBe(true)
-  })
-
-  it("doesn't count with no sale in 30 days, or with nothing listed", () => {
-    expect(floorCounts(quiet)).toBe(false)
-    expect(floorCounts(unlisted)).toBe(false)
-  })
-})
-
 describe('grouped collections', () => {
-  it('value each group at its floor, and leave out the floors that do not count', () => {
+  it('value each group at its floor, and give none to a collection with nothing listed', () => {
     const grouping = groupedCollections(
       held('a', 'b', 'c', 'd', 'e', 'f'),
       { a: 'wizards', b: 'wizards', c: 'quiet', d: 'unlisted', e: null },
@@ -33,11 +21,11 @@ describe('grouped collections', () => {
     )
 
     expect(grouping.groups).toEqual([
-      { ...quiet, count: 1, value: null },
+      { ...quiet, count: 1, value: '90000' },
       { ...unlisted, count: 1, value: null },
       { ...wizards, count: 2, value: '300000' },
     ])
-    expect(grouping.total).toBe('300000')
+    expect(grouping.total).toBe('390000')
     expect(grouping.unchecked).toBe(1)
   })
 

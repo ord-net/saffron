@@ -8,48 +8,40 @@ import {
   defaultTimeoutMilliseconds,
   fetchWithoutRedirects,
   type MemberLookup,
-  mapWithConcurrency,
   readAnswer,
 } from '@saffron/chain'
 import { hex } from '@scure/base'
 import { curatedKinds, maximumCuratedListBytes, parseCuratedList } from './catalog'
 import { type Env, type Settings, settingsOf } from './env'
 import { galleryItemsOf } from './galleries'
-import {
-  floorsOf,
-  MarketError,
-  maximumFloorSlugs,
-  maximumMarketReadsPerRound,
-  type Sale,
-  salesPage,
-} from './market'
+import { floorsOf } from './market'
 import { membersOf, versionOf } from './membership'
-import { countSalesStatement, keptSalesStatement, schema } from './schema'
 
-// How long a sale counts toward `sales30d`.
-const salesWindowSeconds = 30 * 24 * 3_600
 const galleriesPerRound = 25
-const floorConcurrency = 4
 const galleryPaceMilliseconds = 2_000
 // A statement's bound text is limited, and an ID is about 70 bytes, so this many are 1.4 MB.
 const galleryItemsPerStatement = 20_000
 const parentRank = curatedKinds.indexOf('parent')
 
-type StateKey =
-  | 'listDueAt'
-  | 'listEtag'
-  | 'stagedHash'
-  | 'appliedHash'
-  | 'marketDueAt'
-  | 'salesCursor'
-  | 'asOf'
+type StateKey = 'listDueAt' | 'listEtag' | 'stagedHash' | 'appliedHash' | 'marketDueAt'
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS staged (slug TEXT PRIMARY KEY, name TEXT NOT NULL, rank INTEGER NOT NULL, ids TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS collections (slug TEXT PRIMARY KEY, name TEXT NOT NULL, rank INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS floors (slug TEXT PRIMARY KEY, floor INTEGER, read_at INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS collection_parents (parent TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (parent, slug)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS collection_galleries (gallery INTEGER NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (gallery, slug)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS galleries (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+  CREATE TABLE IF NOT EXISTS gallery_items (item TEXT NOT NULL, gallery INTEGER NOT NULL, PRIMARY KEY (item, gallery)) WITHOUT ROWID;
+`
 
 // One network's collections: the curated list as last applied, the items of every gallery it
-// lists, and each collection's floor and sales as the market last gave them.
+// lists, and each collection's floor as the market last gave it, with when.
 //
-// A new list is staged first and applied only once every gallery it lists is indexed, in the same
-// step that writes fresh floors and sales, so the catalog and the answers about members always
-// come from one list. Until the first such step, there is nothing to answer.
+// A new list is staged first and applied only once every gallery it lists is indexed and every
+// collection in it has a floor read, so the catalog and the answers about members always come
+// from one list. Until the first list is applied, there is nothing to answer.
 export class CollectionIndex extends DurableObject<Env> {
   private roundRunning = false
   private cachedCatalogJson: string | null = null
@@ -69,7 +61,9 @@ export class CollectionIndex extends DurableObject<Env> {
     if (!snapshot) return null
 
     const collections = this.sql
-      .exec<CollectionSummary>('SELECT slug, name, floor, sales30d FROM collections ORDER BY slug')
+      .exec<CollectionSummary>(
+        'SELECT slug, collections.name, floors.floor FROM collections JOIN floors USING (slug) ORDER BY slug',
+      )
       .toArray()
     const catalog: CollectionCatalog = { ...snapshot, collections }
 
@@ -121,13 +115,19 @@ export class CollectionIndex extends DurableObject<Env> {
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now())
   }
 
+  // `asOf` is when the floor read longest ago was read, so every floor is at least that fresh.
   private snapshot(): { version: string; asOf: number } | null {
     const appliedHash = this.textOf('appliedHash')
-    const asOf = this.textOf('asOf')
 
-    if (appliedHash === null || asOf === null) return null
+    if (appliedHash === null) return null
 
-    return { version: versionOf(appliedHash), asOf: Number(asOf) }
+    const { asOf } = this.sql
+      .exec<{ asOf: number }>(
+        'SELECT MIN(read_at) AS asOf FROM collections JOIN floors USING (slug)',
+      )
+      .one()
+
+    return { version: versionOf(appliedHash), asOf }
   }
 
   // Runs a step that is due and keeps when it is due next. A step that has nothing to do yet
@@ -251,118 +251,64 @@ export class CollectionIndex extends DurableObject<Env> {
     })
   }
 
-  // Sales first, newest first, until a page holds one already kept or one older than the window;
-  // then every floor; then all of it written at once, with a staged list that is ready. Sales
-  // that take more reads than a round has go on in the next round, from where they stopped.
+  // Every collection's floor, the one read longest ago first, so the floors a failed round didn't
+  // reach are the first the next one reads. What a round read is kept, a failed round's too, and
+  // a staged list that is ready is applied once each of its collections has a floor.
   private async readMarket(settings: Settings): Promise<number | null> {
     const stagedReady = this.textOf('stagedHash') !== null && this.missingGalleries().length === 0
 
     if (!stagedReady && this.textOf('appliedHash') === null) return null
 
-    const slugs = this.slugsOf(stagedReady ? 'staged' : 'collections')
-    // At least one, since a list is staged only with as many collections as a round can price.
-    const salesReads = maximumMarketReadsPerRound - Math.ceil(slugs.length / maximumFloorSlugs)
-
-    for (let read = 0; ; read += 1) {
-      if (read === salesReads) return Date.now() + settings.marketPaceMilliseconds
-      if (await this.readSales(settings)) break
-    }
-
-    const floorReads = await mapWithConcurrency(
-      chunksOf(slugs, maximumFloorSlugs),
-      floorConcurrency,
-      (batch, signal) => floorsOf(settings.marketUrl, settings.marketApiKey, batch, signal),
+    const startedAt = Math.floor(Date.now() / 1_000)
+    const { floors, failure } = await floorsOf(
+      settings.marketUrl,
+      settings.marketApiKey,
+      this.slugsToPrice(stagedReady ? 'staged' : 'collections'),
     )
-    const floors = new Map<string, number | null>()
 
-    for (const read of floorReads) {
-      for (const [slug, floor] of read) floors.set(slug, floor)
-    }
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        `INSERT OR REPLACE INTO floors (slug, floor, read_at)
+         SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ? FROM json_each(?)`,
+        startedAt,
+        JSON.stringify([...floors]),
+      )
 
-    this.commit(stagedReady, floors)
+      if (stagedReady && this.unpricedStaged() === 0) this.applyStaged()
+
+      this.sql.exec(
+        'DELETE FROM floors WHERE slug NOT IN (SELECT slug FROM collections UNION SELECT slug FROM staged)',
+      )
+    })
+    this.cachedCatalogJson = null
+
+    if (failure) throw failure
 
     return Date.now() + settings.refreshMilliseconds
   }
 
-  private slugsOf(table: 'staged' | 'collections'): string[] {
+  private slugsToPrice(table: 'staged' | 'collections'): string[] {
     return this.sql
-      .exec<{ slug: string }>(`SELECT slug FROM ${table} ORDER BY slug`)
+      .exec<{ slug: string }>(
+        `SELECT slug FROM ${table} LEFT JOIN floors USING (slug) ORDER BY floors.read_at, slug`,
+      )
       .toArray()
       .map((collection) => collection.slug)
   }
 
-  // One page of sales, kept until the next commit. True once the page reaches what is already
-  // kept, or the end of the window. A cursor the market no longer takes ends the pass with what
-  // it read dropped, so the next starts over.
-  private async readSales(settings: Settings): Promise<boolean> {
-    const cursor = this.textOf('salesCursor')
-    const oldest = Math.floor(Date.now() / 1_000) - salesWindowSeconds
-    const page = await salesPage(settings.marketUrl, settings.marketApiKey, cursor).catch(
-      (error: unknown) => {
-        if (cursor !== null && error instanceof MarketError && error.status === 400) {
-          this.sql.exec('DELETE FROM pending_sales')
-          this.put('salesCursor', null)
-        }
-
-        throw error
-      },
-    )
-    const reachedEnd =
-      page.nextCursor === null ||
-      this.holdsKeptSale(page.sales) ||
-      page.sales.some((sale) => sale.soldAt < oldest)
-
-    this.sql.exec(
-      `INSERT OR IGNORE INTO pending_sales (sale_id, slug, sold_at)
-       SELECT json_extract(value, '$.saleId'), json_extract(value, '$.slug'), json_extract(value, '$.soldAt')
-       FROM json_each(?)`,
-      JSON.stringify(page.sales.filter((sale) => sale.soldAt >= oldest)),
-    )
-    this.put('salesCursor', reachedEnd ? null : page.nextCursor)
-
-    return reachedEnd
-  }
-
-  private holdsKeptSale(sales: readonly Sale[]): boolean {
-    const { kept } = this.sql
-      .exec<{ kept: number }>(keptSalesStatement, JSON.stringify(sales.map((sale) => sale.saleId)))
-      .one()
-
-    return kept > 0
-  }
-
-  private commit(applyStaged: boolean, floors: ReadonlyMap<string, number | null>): void {
-    const now = Math.floor(Date.now() / 1_000)
-
-    this.ctx.storage.transactionSync(() => {
-      if (applyStaged) this.applyStaged()
-
-      if (floors.size > 0) {
-        this.sql.exec(
-          `UPDATE collections
-           SET floor = json_extract(entry.value, '$[1]')
-           FROM json_each(?) AS entry
-           WHERE collections.slug = json_extract(entry.value, '$[0]')`,
-          JSON.stringify([...floors.entries()]),
-        )
-      }
-
-      this.sql.exec('INSERT OR IGNORE INTO sales SELECT sale_id, slug, sold_at FROM pending_sales')
-      this.sql.exec('DELETE FROM pending_sales')
-      this.sql.exec('DELETE FROM sales WHERE sold_at < ?', now - salesWindowSeconds)
-      this.sql.exec(countSalesStatement)
-      this.put('asOf', String(now))
-    })
-    this.cachedCatalogJson = null
+  private unpricedStaged(): number {
+    return this.sql
+      .exec<{ unpriced: number }>(
+        'SELECT COUNT(*) AS unpriced FROM staged WHERE slug NOT IN (SELECT slug FROM floors)',
+      )
+      .one().unpriced
   }
 
   private applyStaged(): void {
     this.sql.exec('DELETE FROM collections')
     this.sql.exec('DELETE FROM collection_parents')
     this.sql.exec('DELETE FROM collection_galleries')
-    this.sql.exec(
-      'INSERT INTO collections (slug, name, rank, floor, sales30d) SELECT slug, name, rank, NULL, 0 FROM staged',
-    )
+    this.sql.exec('INSERT INTO collections (slug, name, rank) SELECT slug, name, rank FROM staged')
     this.sql.exec(
       `INSERT OR IGNORE INTO collection_parents (parent, slug)
        SELECT listed.value, staged.slug FROM staged, json_each(staged.ids) AS listed

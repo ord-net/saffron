@@ -144,13 +144,13 @@ export type SnapshotInscription = {
 }
 
 // A collection the wallet holds inscriptions of, as the collections API described it. `value` is
-// what they are worth at its floor, in SATS, or null when the floor doesn't count toward a value.
+// what they are worth at its floor, in SATS, or null when it has none.
 export type CollectionGroup = CollectionSummary & { count: number; value: string | null }
 
 // The wallet's inscriptions by collection, as Saffron's collections API last answered.
 export type SnapshotCollections = {
   version: string // the API's, under which `members` hold
-  asOf: number // when the API read the floors, in Unix seconds
+  asOf: number // the catalog's: every floor was read then or later, in Unix seconds
   readAt: number // when Saffron last asked
   failure: string | null // why that read failed, and null when it worked
   // Each inscription asked about, by ID, with its collection's slug or null for none. One not here
@@ -205,7 +205,7 @@ export type RefreshNotice = {
 
 // A sealed snapshot of another format is dropped unread. Bump it whenever WalletSnapshot, or a type
 // in it, changes shape or meaning; the snapshot store's tests catch a shape change.
-export const snapshotFormat = 14
+export const snapshotFormat = 15
 
 export type WalletSnapshot = {
   walletId: string

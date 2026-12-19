@@ -6,10 +6,8 @@
   "vars": {
     // The one network this deployment answers for.
     "NETWORK": "mainnet",
-    // How often the curated list, the floors and the sales are read again: 10 minutes.
-    "REFRESH_SECONDS": 600,
-    // The least time between two rounds of reads from the market, which allows 30 a minute.
-    "MARKET_PACE_SECONDS": 70
+    // How often the curated list and the floors are read again: 10 minutes.
+    "REFRESH_SECONDS": 600
   },
   // The market's key, set with `wrangler secret put`, or in .dev.vars for a local run.
   "secrets": { "required": ["MARKET_API_KEY"] },

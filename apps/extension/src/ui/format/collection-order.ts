@@ -10,10 +10,8 @@ export const collectionSortLabels: Record<CollectionSort, string> = {
   count: 'Count',
 }
 
-// Why a group has no value, in the words its row shows.
-export function unvaluedReason({ floor }: CollectionGroup): string {
-  return floor === null ? 'No floor price' : 'No sales in 30 days'
-}
+// What stands for the value of a group whose collection has nothing listed.
+export const unvaluedLabel = 'No floor price'
 
 // By value, the groups with none come last, the ones holding most first. Equal groups go by name.
 export function sortCollections(

@@ -3,12 +3,9 @@ import { localFakesApiKey, localFakesPort, startFakeUpstreams } from './fakes.ts
 // The curated list and the market for a local regtest API (`pnpm --filter @saffron/api dev`), which
 // reads its galleries from the regtest ord. An end-to-end spec sets what these serve with
 // PUT /control.
-// The local API reads the market every 2 seconds (`scripts/dev.sh`), so the market counts its 30
-// reads over as long.
 const upstreams = await startFakeUpstreams({
   port: localFakesPort,
   apiKey: localFakesApiKey,
-  marketWindowMilliseconds: 2_000,
   control: true,
 })
 

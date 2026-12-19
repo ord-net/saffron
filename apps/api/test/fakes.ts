@@ -3,10 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 
 // What the API reads, as far as it reads it: the curated list on GitHub, the galleries on ord and
-// the market's floors and sales. Each behaves as the real one does where the API depends on it.
-
-// `collection` is what the market says of the inscription's collection, when not the usual.
-export type FakeSale = { saleId: string; slug: string | null; soldAt: number; collection?: unknown }
+// the market's floors. Each behaves as the real one does where the API depends on it.
 
 export type FakeUpstreams = {
   collectionsUrl: string
@@ -25,24 +22,26 @@ export type FakeUpstreams = {
     removeGallery(id: string): void
     reads(id: string): number
   }
+  // The market knows every collection, with nothing listed, until told otherwise.
   market: {
-    setFloor(slug: string, floor: number | null): void
-    // A sale that many seconds ago, of an inscription in this collection or in none.
-    addSale(slug: string | null, secondsAgo?: number): FakeSale
-    // A sale whose collection the market describes this way, whatever it is.
-    addSaleDescribed(collection: unknown, secondsAgo?: number): FakeSale
-    // Drops a sale, as when the market stops taking a cursor that names it.
-    removeSale(saleId: string): void
+    // What the market answers as a collection's floor, and null with nothing listed.
+    setFloor(slug: string, floor: unknown): void
+    // The whole of what the market answers about a collection, whatever it is.
+    setAnswer(slug: string, answer: unknown): void
+    // The market knows no collection by this slug from here on, or refuses the slug itself.
+    forget(slug: string, answer?: 'unknown' | 'invalid'): void
     setDown(down: boolean): void
-    reads(path: 'sales' | 'floors'): number
-    refusals(status: 401 | 429): number
-    // The slugs of each floors request, in the order asked.
-    floorRequests(): string[][]
+    // Every request of this many fails from here on, as a market with a fault now and then.
+    failEvery(requests: number): void
+    // The floors answered, and how many of those requests were open at once at most.
+    reads(): number
+    mostReadsAtOnce(): number
+    // The requests refused for their key.
+    refusals(): number
   }
   close(): Promise<void>
 }
 
-export const marketReadsPerWindow = 30
 // Where `serve-fakes.ts` serves these for a local regtest API, and the key that API sends. The key
 // opens nothing but this fake.
 export const localFakesPort = 8790
@@ -52,38 +51,31 @@ export const localFakesApiKey = 'saffron-local-fakes'
 export type FakeControl = {
   list?: unknown[]
   floors?: Record<string, number | null>
-  sales?: { slug: string | null; secondsAgo?: number }[]
 }
-const maximumFloorSlugs = 100
-const maximumSalesPage = 100
+
+const floorPath = /^collections\/([^/]+)\/floor$/
+// Long enough that requests sent together are open together.
+const floorAnswerDelayMilliseconds = 5
 
 export async function startFakeUpstreams(
-  options: {
-    port?: number
-    apiKey?: string
-    marketWindowMilliseconds?: number
-    control?: boolean
-  } = {},
+  options: { port?: number; apiKey?: string; control?: boolean } = {},
 ): Promise<FakeUpstreams> {
   const apiKey = options.apiKey ?? `test-key-${randomBytes(16).toString('hex')}`
-  // A sale's ID is its own for good, as the market's are: an API that kept its sales through a
-  // restart of this fake must not take a new sale for one it holds.
-  const saleIdPrefix = randomBytes(4).toString('hex')
-  const marketWindowMilliseconds = options.marketWindowMilliseconds ?? 60_000
   const galleries = new Map<string, string[]>()
   const galleryReads = new Map<string, number>()
-  const floors = new Map<string, number | null>()
-  const sales: FakeSale[] = []
-  const marketReads = { sales: 0, floors: 0 }
-  const refusals = { 401: 0, 429: 0 }
-  const floorRequests: string[][] = []
+  const floors = new Map<string, unknown>()
+  const answers = new Map<string, unknown>()
+  const forgotten = new Map<string, 'unknown' | 'invalid'>()
   let listText = '[]'
   let listDownloads = 0
   let listUnchanged = 0
   let marketDown = false
-  let windowStart = 0
-  let windowReads = 0
-  let nextSale = 0
+  let failingEvery = 0
+  let floorRequests = 0
+  let floorReads = 0
+  let openFloorReads = 0
+  let mostFloorReadsAtOnce = 0
+  let keyRefusals = 0
 
   function serveList(request: IncomingMessage, response: ServerResponse): void {
     const etag = `"${createHash('sha256').update(listText).digest('hex')}"`
@@ -124,117 +116,51 @@ export async function startFakeUpstreams(
     })
   }
 
-  // Every read needs the key, and only so many are allowed in each fixed window.
-  function refusal(request: IncomingMessage): { status: 401 | 429 | 500; error: string } | null {
+  // Every read needs the key. A collection with nothing listed has no floor in its answer.
+  async function serveFloor(
+    slug: string,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
     if (request.headers.authorization !== `Bearer ${apiKey}`) {
-      return { status: 401, error: 'Bearer session token required' }
-    }
-    if (marketDown) return { status: 500, error: 'Internal server error' }
-
-    const now = Date.now()
-
-    if (now - windowStart >= marketWindowMilliseconds) {
-      windowStart = now
-      windowReads = 0
-    }
-
-    windowReads += 1
-
-    return windowReads > marketReadsPerWindow ? { status: 429, error: 'Too many requests' } : null
-  }
-
-  function serveFloors(url: URL, response: ServerResponse): void {
-    const slugs = (url.searchParams.get('slugs') ?? '').split(',').filter(Boolean)
-
-    if (slugs.length === 0 || slugs.length > maximumFloorSlugs) {
-      json(response, 400, { error: 'Invalid request' })
+      keyRefusals += 1
+      response.setHeader('WWW-Authenticate', 'Bearer')
+      json(response, 401, { error: 'Valid partner API key required' })
       return
     }
 
-    marketReads.floors += 1
-    floorRequests.push(slugs)
-    json(response, 200, {
-      success: true,
-      // A slug the market doesn't know is left out.
-      data: slugs
-        .filter((slug) => floors.has(slug))
-        .map((slug) => ({
-          slug,
-          floor: floors.get(slug) ?? null,
-          listedCount: floors.get(slug) === null ? 0 : 3,
-          ownerCount: 10,
-          oneDayChange: null,
-          sevenDayChange: null,
-          timestamp: new Date().toISOString(),
-        })),
-    })
-  }
+    floorRequests += 1
 
-  // Newest first. A cursor names the last sale of the page before, and one that names no sale is
-  // refused.
-  function serveSales(url: URL, response: ServerResponse): void {
-    const limit = Number(url.searchParams.get('limit') ?? 50)
-    const cursor = url.searchParams.get('cursor')
-    const newestFirst = [...sales].sort((one, other) => other.soldAt - one.soldAt)
-    const after = cursor === null ? -1 : newestFirst.findIndex((sale) => sale.saleId === cursor)
-
-    if (!(limit >= 1 && limit <= maximumSalesPage) || (cursor !== null && after === -1)) {
-      json(response, 400, { error: 'Invalid request' })
+    if (marketDown || (failingEvery > 0 && floorRequests % failingEvery === 0)) {
+      json(response, 500, { error: 'Internal server error' })
       return
     }
 
-    const page = newestFirst.slice(after + 1, after + 1 + limit)
-    const hasNext = after + 1 + limit < newestFirst.length
-
-    marketReads.sales += 1
-    json(response, 200, {
-      sales: page.map((sale) => ({
-        saleId: sale.saleId,
-        saleType: 'internal',
-        txid: 'ab'.repeat(32),
-        inscriptionId: `${'cd'.repeat(32)}i0`,
-        inscriptionNumber: '1',
-        inscriptionName: 'Inscription #1',
-        collection:
-          'collection' in sale
-            ? sale.collection
-            : {
-                slug: sale.slug,
-                name: sale.slug,
-                kind: sale.slug === null ? null : 'gallery',
-                verificationStatus: sale.slug === null ? null : 'verified',
-              },
-        sellerAddress: null,
-        buyerAddress: null,
-        priceSats: 10_000,
-        price: 0.0001,
-        priceUsd: null,
-        soldAt: new Date(sale.soldAt * 1_000).toISOString(),
-        blockHeight: 800_000,
-      })),
-      pagination: {
-        pageSize: page.length,
-        hasNext,
-        nextCursor: hasNext ? (page.at(-1)?.saleId ?? null) : null,
-      },
-    })
-  }
-
-  function addSale(slug: string | null, secondsAgo = 60): FakeSale {
-    const sale = {
-      saleId: `${saleIdPrefix}-${nextSale}`,
-      slug,
-      soldAt: Math.floor(Date.now() / 1_000) - secondsAgo,
+    if (forgotten.get(slug) === 'invalid') {
+      json(response, 400, { error: 'Invalid collection slug' })
+      return
     }
 
-    nextSale += 1
-    sales.push(sale)
+    if (forgotten.has(slug)) {
+      json(response, 404, { error: 'Collection not found' })
+      return
+    }
 
-    return sale
-  }
+    openFloorReads += 1
+    mostFloorReadsAtOnce = Math.max(mostFloorReadsAtOnce, openFloorReads)
+    await new Promise((resolved) => setTimeout(resolved, floorAnswerDelayMilliseconds))
+    openFloorReads -= 1
+    floorReads += 1
 
-  function addSaleDescribed(collection: unknown, secondsAgo?: number): FakeSale {
-    return Object.assign(addSale(null, secondsAgo), { collection })
+    const floor = floors.get(slug) ?? null
+
+    json(
+      response,
+      200,
+      answers.has(slug)
+        ? answers.get(slug)
+        : { collectionSlug: slug, ...(floor === null ? {} : { floorPriceSats: floor }) },
+    )
   }
 
   async function control(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -242,16 +168,11 @@ export async function startFakeUpstreams(
 
     for await (const chunk of request) chunks.push(chunk as Buffer)
 
-    const {
-      list,
-      floors: newFloors,
-      sales: newSales,
-    } = JSON.parse(Buffer.concat(chunks).toString()) as FakeControl
+    const { list, floors: newFloors } = JSON.parse(Buffer.concat(chunks).toString()) as FakeControl
 
     if (list) listText = JSON.stringify(list)
 
     for (const [slug, floor] of Object.entries(newFloors ?? {})) floors.set(slug, floor)
-    for (const sale of newSales ?? []) addSale(sale.slug, sale.secondsAgo)
 
     response.writeHead(204).end()
   }
@@ -260,6 +181,7 @@ export async function startFakeUpstreams(
     const url = new URL(request.url ?? '/', 'http://fake')
     const [, upstream, ...rest] = url.pathname.split('/')
     const path = rest.join('/')
+    const [, slug] = floorPath.exec(path) ?? []
 
     if (options.control && upstream === 'control' && request.method === 'PUT') {
       void control(request, response)
@@ -276,22 +198,12 @@ export async function startFakeUpstreams(
       return
     }
 
-    if (upstream !== 'market' || !['sales', 'collection-stats/floors'].includes(path)) {
-      response.writeHead(404).end('Not found')
+    if (upstream === 'market' && slug !== undefined) {
+      void serveFloor(slug, request, response)
       return
     }
 
-    const refused = refusal(request)
-
-    if (refused) {
-      if (refused.status !== 500) refusals[refused.status] += 1
-
-      json(response, refused.status, { error: refused.error })
-      return
-    }
-
-    if (path === 'sales') serveSales(url, response)
-    else serveFloors(url, response)
+    response.writeHead(404).end('Not found')
   })
 
   await new Promise<void>((listening) => server.listen(options.port ?? 0, '127.0.0.1', listening))
@@ -323,20 +235,21 @@ export async function startFakeUpstreams(
       setFloor(slug, floor) {
         floors.set(slug, floor)
       },
-      addSale,
-      addSaleDescribed,
-      removeSale(saleId) {
-        sales.splice(
-          sales.findIndex((sale) => sale.saleId === saleId),
-          1,
-        )
+      forget(slug, answer = 'unknown') {
+        forgotten.set(slug, answer)
+      },
+      setAnswer(slug, answer) {
+        answers.set(slug, answer)
       },
       setDown(down) {
         marketDown = down
       },
-      reads: (path) => marketReads[path],
-      refusals: (status) => refusals[status],
-      floorRequests: () => floorRequests,
+      failEvery(requests) {
+        failingEvery = requests
+      },
+      reads: () => floorReads,
+      mostReadsAtOnce: () => mostFloorReadsAtOnce,
+      refusals: () => keyRefusals,
     },
     close: () => new Promise<void>((closed) => server.close(() => closed())),
   }

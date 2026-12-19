@@ -24,10 +24,10 @@ import {
   walletState,
 } from './popup-render'
 
-const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000, sales30d: 3 }
-const apes = { slug: 'apes', name: 'Apes', floor: 400_000, sales30d: 9 }
-const quiet = { slug: 'quiet', name: 'Quiet', floor: 90_000, sales30d: 0 }
-const unlisted = { slug: 'unlisted', name: 'Unlisted', floor: null, sales30d: 2 }
+const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000 }
+const apes = { slug: 'apes', name: 'Apes', floor: 400_000 }
+const quiet = { slug: 'quiet', name: 'Quiet', floor: 90_000 }
+const unlisted = { slug: 'unlisted', name: 'Unlisted', floor: null }
 const described = new Map([wizards, apes, quiet, unlisted].map((listed) => [listed.slug, listed]))
 const inscriptions = ['wizard-1', 'wizard-2', 'ape', 'still', 'unpriced', 'alone'].map(
   (id, index) => snapshotInscription({ id, number: index + 1 }),
@@ -97,10 +97,10 @@ describe('the Inscriptions tab with collections', () => {
     expect(rowTexts()).toEqual([
       'Apes1 inscription0.004',
       'Wizards2 inscriptions0.003',
-      'Quiet1 inscriptionNo sales in 30 days',
+      'Quiet1 inscription0.0009',
       'Unlisted1 inscriptionNo floor price',
     ])
-    expect(screen().querySelector('[data-testid="floor-value"]')?.textContent).toBe('0.007')
+    expect(screen().querySelector('[data-testid="floor-value"]')?.textContent).toBe('0.0079')
     expect(screen().textContent).toContain('Estimated floor value')
   })
 
@@ -307,23 +307,21 @@ describe('a collection', () => {
     const facts = [...screen().querySelectorAll('dl > div')].map((fact) => fact.textContent)
 
     expect(screen().querySelector('h1')?.textContent).toBe('Wizards')
-    expect(facts).toEqual([
-      'Inscriptions2',
-      'Floor price0.0015BTC',
-      'Sales in 30 days3',
-      'Estimated value0.003BTC',
-    ])
+    expect(facts).toEqual(['Inscriptions2', 'Floor price0.0015BTC', 'Estimated value0.003BTC'])
     expect(tileIds()).toEqual(['inscription-wizard-2', 'inscription-wizard-1'].reverse())
   })
 
-  it('says why its inscriptions have no value', async () => {
+  it('gives its inscriptions no value while nothing of it is listed', async () => {
     appState.value = holding(collectionsOf())
-    await show(h(CollectionScreen, { slug: 'quiet' }))
+    await show(h(CollectionScreen, { slug: 'unlisted' }))
 
-    expect(screen().textContent).toContain('Estimated valueNo sales in 30 days')
+    expect([...screen().querySelectorAll('dl > div')].map((fact) => fact.textContent)).toEqual([
+      'Inscriptions1',
+      'Floor priceNone listed',
+    ])
   })
 
-  it('leaves out its floor, sales and value once the floors are more than an hour old', async () => {
+  it('leaves out its floor and value once the floors are more than an hour old', async () => {
     appState.value = holding(
       collectionsOf({ asOf: Math.floor(Date.now() / 1_000) - maximumFloorAgeSeconds - 1 }),
     )

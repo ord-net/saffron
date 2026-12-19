@@ -38,7 +38,7 @@ import { ledgerOf } from './software-ledger'
 const primary = 'bcrt1pprimary'
 const other = 'bcrt1pother'
 const payment = 'bcrt1qpayment'
-const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000, sales30d: 3 }
+const wizards = { slug: 'wizards', name: 'Wizards', floor: 150_000 }
 
 function outpoint(vout: number): string {
   return `${'a'.repeat(64)}:${vout}`

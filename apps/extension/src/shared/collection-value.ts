@@ -3,14 +3,8 @@ import type { CollectionGroup, SnapshotCollections, SnapshotInscription } from '
 
 type Grouping = Pick<SnapshotCollections, 'members' | 'groups' | 'total' | 'unchecked'>
 
-// A floor counts toward a value only when the collection sold in the last 30 days: a floor is what
-// a seller asks, and without a sale nothing says anyone pays near it.
-export function floorCounts({ floor, sales30d }: CollectionSummary): boolean {
-  return floor !== null && sales30d >= 1
-}
-
 // The wallet's inscriptions by collection: the answers about the ones it holds, a group for each
-// collection among them, and what the groups whose floors count are worth together.
+// collection among them, and what the groups with a floor are worth together.
 export function groupedCollections(
   inscriptions: readonly SnapshotInscription[],
   answers: Readonly<Record<string, string | null>>,
@@ -55,6 +49,8 @@ export function carriedCollections(
   return { ...kept, ...groupedCollections(inscriptions, kept.members, described) }
 }
 
+// A group is worth its floor for each inscription held: what the cheapest one listed asks, which
+// nothing says anyone pays. One with nothing listed has no value.
 function groupOf(
   collection: CollectionSummary | undefined,
   slug: string,
@@ -62,8 +58,8 @@ function groupOf(
 ): CollectionGroup {
   if (!collection) throw new Error(`Nothing describes the collection ${slug}`)
 
-  const { name, floor, sales30d } = collection
-  const value = floorCounts(collection) ? (BigInt(floor ?? 0) * BigInt(count)).toString() : null
+  const { name, floor } = collection
+  const value = floor === null ? null : (BigInt(floor) * BigInt(count)).toString()
 
-  return { slug, name, floor, sales30d, count, value }
+  return { slug, name, floor, count, value }
 }

@@ -22,11 +22,7 @@ describe('the Worker', () => {
   })
 
   it('answers for mainnet from the real list, ord and market, with no key in its config', () => {
-    expect(config.vars).toEqual({
-      NETWORK: 'mainnet',
-      REFRESH_SECONDS: 600,
-      MARKET_PACE_SECONDS: 70,
-    })
+    expect(config.vars).toEqual({ NETWORK: 'mainnet', REFRESH_SECONDS: 600 })
     expect(config.secrets?.required).toEqual(['MARKET_API_KEY'])
   })
 

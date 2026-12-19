@@ -1,5 +1,6 @@
 import { maximumMembersRequestBytes, maximumParentsKept } from '@saffron/chain'
 import { afterEach, describe, expect, it } from 'vitest'
+import { maximumPricedCollections } from '../src/market'
 import { inscriptionId, type RunningApi, startApi, until } from './api'
 
 const parent = inscriptionId(1)
@@ -52,9 +53,9 @@ describe('the collections API', () => {
     const answer = await api.getCatalog()
 
     expect(catalog.collections).toEqual([
-      { slug: 'parents', name: 'Parents', floor: null, sales30d: 0 },
-      { slug: 'pictures', name: 'Pictures', floor: null, sales30d: 0 },
-      { slug: 'sets', name: 'Sets', floor: null, sales30d: 0 },
+      { slug: 'parents', name: 'Parents', floor: null },
+      { slug: 'pictures', name: 'Pictures', floor: null },
+      { slug: 'sets', name: 'Sets', floor: null },
     ])
     expect(catalog.version).toMatch(/^[0-9a-f]{32}$/)
     expect(Math.abs(catalog.asOf - Date.now() / 1_000)).toBeLessThan(30)
@@ -291,14 +292,14 @@ describe('the collections API', () => {
     expect(after.collections).toEqual(first.collections)
   })
 
-  // Floors are read 100 collections a request, in the reads one round has.
+  // A round reads a floor for each collection, in the reads the market allows a minute.
   it('keeps the list in use, and its floors fresh, when a new one has more collections than a round can price', async () => {
     api = await start([parents])
 
     const first = await api.catalog()
 
     api.upstreams.list.set(
-      Array.from({ length: 2_401 }, (_, index) => ({
+      Array.from({ length: maximumPricedCollections + 1 }, (_, index) => ({
         name: `Collection ${index}`,
         type: 'parent',
         ids: [inscriptionId(10_000 + index)],

@@ -2,138 +2,102 @@ import {
   defaultTimeoutMilliseconds,
   fetchWithoutRedirects,
   isCollectionFloor,
-  isCollectionSlug,
   joinUrl,
+  mapWithConcurrency,
   mergeSignals,
   parsedObject,
   readAnswer,
+  requestConcurrency,
 } from '@saffron/chain'
 
-// The market floors and sales are read from: ord.net's API, with a key of Saffron's own.
-export const marketApiUrl = 'https://ord.net/api/v1'
-export const maximumFloorSlugs = 100
-// The market allows 30 reads a minute; a round of reads stays under it.
-export const maximumMarketReadsPerRound = 25
-export const salesPageSize = 100
+// The market floors are read from: ord.net's partner API, with a key ord.net issues to Saffron.
+export const marketApiUrl = 'https://ord.net/api/v1/partner'
+// A round reads one floor for each collection, and ord.net allows a key 6,000 reads a minute, so
+// a list this long is priced within a minute's reads however fast they go.
+export const maximumPricedCollections = 5_000
 
-// `soldAt` is in Unix seconds. A sale of an inscription in no collection the list could name has
-// no slug.
-export type Sale = { saleId: string; slug: string | null; soldAt: number }
+// All of a round's floors have this long, which with its list and galleries is under an alarm's
+// 15 minutes.
+const floorsTimeoutMilliseconds = 5 * 60_000
+const maximumMarketAnswerBytes = 64 * 1024
+// The market's answers for a collection it has no floor of: a slug it refuses, and one it lacks.
+const unknownStatuses = new Set([400, 404])
 
-export type SalesPage = { sales: Sale[]; nextCursor: string | null }
+// What a round read of the market: each floor it was given, in SATS, with null for a collection
+// with nothing listed and for one the market doesn't know, and why it read no more.
+export type FloorsRead = { floors: Map<string, number | null>; failure: Error | null }
 
-const maximumMarketAnswerBytes = 2 * 1024 * 1024
-const maximumSaleIdLength = 128
-
-// The floor of each of up to 100 collections, in SATS: null for one with nothing listed, and for
-// one the market doesn't know, which it leaves out of its answer.
+// The floors of the collections, in the order given, a few at a time. None is asked after one
+// that failed, so a market that is down costs a round one wait, and what was read is kept, the
+// floors asked for alongside the one that failed too.
+//
+// A market that knows none of those it answered about is refused: were its floors to move to
+// another path, every collection would otherwise lose its floor without a word.
 export async function floorsOf(
   marketUrl: string,
   apiKey: string,
   slugs: readonly string[],
-  signal?: AbortSignal,
-): Promise<Map<string, number | null>> {
-  const path = `collection-stats/floors?slugs=${slugs.join(',')}`
-  const { success, data } = await marketAnswer(marketUrl, apiKey, path, signal)
-  const floors = new Map<string, number | null>(slugs.map((slug) => [slug, null]))
+): Promise<FloorsRead> {
+  const deadline = AbortSignal.timeout(floorsTimeoutMilliseconds)
+  const read = new Map<string, number | null | undefined>()
+  let failure: Error | null = null
 
-  if (success !== true || !Array.isArray(data)) throw invalidAnswer('floors')
+  await mapWithConcurrency(slugs, requestConcurrency, async (slug) => {
+    if (failure) return
 
-  for (const entry of data as { slug?: unknown; floor?: unknown }[]) {
-    const { slug, floor } = entry ?? {}
+    try {
+      read.set(slug, await floorOf(marketUrl, apiKey, slug, deadline))
+    } catch (error) {
+      failure ??= error as Error
+    }
+  })
 
-    if (typeof slug !== 'string' || !floors.has(slug)) throw invalidAnswer('floors')
-    if (!isCollectionFloor(floor)) throw invalidAnswer('floors')
+  const answered = [...read]
 
-    floors.set(slug, floor)
+  if (answered.length > 0 && answered.every(([, floor]) => floor === undefined)) {
+    return {
+      floors: new Map(),
+      failure: failure ?? new Error('The market knows none of the collections'),
+    }
   }
 
-  return floors
+  return { floors: new Map(answered.map(([slug, floor]) => [slug, floor ?? null])), failure }
 }
 
-// A page of every sale the market knows, newest first, from the start or from where a page ended.
-export async function salesPage(
+// Undefined for a collection the market doesn't know. An error names the path asked, never the
+// key.
+async function floorOf(
   marketUrl: string,
   apiKey: string,
-  cursor: string | null,
-): Promise<SalesPage> {
-  const after = cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`
-  const { sales, pagination } = await marketAnswer(
-    marketUrl,
-    apiKey,
-    `sales?limit=${salesPageSize}${after}`,
-  )
-  const { hasNext, nextCursor } = (pagination ?? {}) as { hasNext?: unknown; nextCursor?: unknown }
-
-  if (!Array.isArray(sales) || sales.length > salesPageSize) throw invalidAnswer('sales')
-  if (typeof hasNext !== 'boolean') throw invalidAnswer('sales')
-  if (hasNext && (typeof nextCursor !== 'string' || nextCursor === '')) throw invalidAnswer('sales')
-
-  return {
-    sales: sales.map(saleOf),
-    nextCursor: hasNext ? (nextCursor as string) : null,
-  }
-}
-
-// The feed holds every sale the market knows, so a sale may be of an inscription in no collection,
-// or in one whose slug the list could never hold. Either counts for no collection. A collection
-// described any other way refuses the page, since every sale would then count for none.
-function saleOf(entry: unknown): Sale {
-  const { saleId, collection, soldAt } = (entry ?? {}) as Record<string, unknown>
-  const slug = collection === undefined || collection === null ? null : slugOf(collection)
-  const soldAtMilliseconds = typeof soldAt === 'string' ? Date.parse(soldAt) : Number.NaN
-
-  if (typeof saleId !== 'string' || saleId === '' || saleId.length > maximumSaleIdLength) {
-    throw invalidAnswer('sales')
-  }
-  if (Number.isNaN(soldAtMilliseconds)) throw invalidAnswer('sales')
-
-  return {
-    saleId,
-    slug: isCollectionSlug(slug) ? slug : null,
-    soldAt: Math.floor(soldAtMilliseconds / 1_000),
-  }
-}
-
-function slugOf(collection: unknown): string | null {
-  const { slug } = (typeof collection === 'object' ? collection : {}) as { slug?: unknown }
-
-  if (slug !== null && typeof slug !== 'string') throw invalidAnswer('sales')
-
-  return slug
-}
-
-// An error here names the path asked, never the key.
-async function marketAnswer(
-  marketUrl: string,
-  apiKey: string,
-  path: string,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
+  slug: string,
+  deadline: AbortSignal,
+): Promise<number | null | undefined> {
+  const path = `collections/${slug}/floor`
   const url = joinUrl(marketUrl, path)
   const response = await fetchWithoutRedirects(url, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${apiKey}` },
-    signal: mergeSignals(signal, AbortSignal.timeout(defaultTimeoutMilliseconds)),
+    signal: mergeSignals(deadline, AbortSignal.timeout(defaultTimeoutMilliseconds)),
   })
 
-  if (!response.ok) throw new MarketError(response.status, path)
+  if (unknownStatuses.has(response.status)) {
+    await response.body?.cancel()
+
+    return undefined
+  }
+
+  if (!response.ok) throw new Error(`The market returned HTTP ${response.status} for ${path}`)
 
   const answer = parsedObject(await readAnswer(response, url, maximumMarketAnswerBytes))
+  const { collectionSlug, floorPriceSats } = answer ?? {}
 
-  if (!answer) throw invalidAnswer(path)
+  if (typeof collectionSlug !== 'string') throw invalidAnswer(path)
+  // The market leaves the floor out of its answer for a collection with nothing listed.
+  if (floorPriceSats === undefined) return null
+  if (floorPriceSats === null || !isCollectionFloor(floorPriceSats)) throw invalidAnswer(path)
 
-  return answer
+  return floorPriceSats
 }
 
-export class MarketError extends Error {
-  readonly status: number
-
-  constructor(status: number, path: string) {
-    super(`The market returned HTTP ${status} for ${path.split('?')[0]}`)
-    this.status = status
-  }
-}
-
-function invalidAnswer(what: string): Error {
-  return new Error(`The market returned invalid ${what.split('?')[0]}`)
+function invalidAnswer(path: string): Error {
+  return new Error(`The market returned an invalid answer for ${path}`)
 }

@@ -15,7 +15,7 @@ TypeScript pnpm monorepo: Preact, Tailwind v4, Biome, Vitest, Playwright.
 | `apps/extension` | WXT: service worker in `src/background`, Preact popup in `src/ui`, shared code in `src/shared`, e2e specs in `e2e/` (the portal's too) |
 | `apps/portal` | Static web app where cosigners set up and sign miniscript wallets |
 | `apps/relay` | Cloudflare Worker that serves the portal and keeps its wallets' sealed events, accounts and backup index |
-| `apps/api` | Cloudflare Worker that answers the curated collections, their floors and sales, and each inscription's collection |
+| `apps/api` | Cloudflare Worker that answers the curated collections, their floors, and each inscription's collection |
 | `apps/site` | saffron.money as one Worker of files: the homepage in `home/` with its script in `src/`, and the VitePress config that publishes the guides in `docs/` under `/docs` |
 
 ## Read before changing behavior

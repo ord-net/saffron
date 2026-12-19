@@ -29,8 +29,8 @@ const apiUrl = 'https://api.example'
 const catalogUrl = `${apiUrl}/collections/mainnet`
 const membersUrl = `${apiUrl}/collections/mainnet/members`
 const now = 1_800_000_000
-const wizards = { slug: 'wizards', name: 'The Wizards of Ord', floor: 410_000, sales30d: 20 }
-const quiet = { slug: 'quiet', name: 'Quiet', floor: null, sales30d: 0 }
+const wizards = { slug: 'wizards', name: 'The Wizards of Ord', floor: 410_000 }
+const quiet = { slug: 'quiet', name: 'Quiet', floor: null }
 const catalog = { version: 'a1', asOf: now, collections: [wizards, quiet] }
 
 function inscriptionId(index: number): string {
@@ -165,8 +165,6 @@ describe('parseCollectionCatalog', () => {
     { collections: [{ ...wizards, floor: '410000' }] },
     { collections: [{ ...wizards, floor: undefined }] },
     { collections: [{ ...wizards, floor: 21_000_000 * 100_000_000 + 1 }] },
-    { collections: [{ ...wizards, sales30d: -1 }] },
-    { collections: [{ ...wizards, sales30d: null }] },
     { collections: [wizards, { ...quiet, slug: wizards.slug }] },
   ])('refuses a catalog with %o', (field) => {
     expect(parseCollectionCatalog(JSON.stringify({ ...catalog, ...field }))).toBeNull()

@@ -13,5 +13,4 @@ exec pnpm exec wrangler dev --ip 127.0.0.1 --port 8789 --inspector-port 9231 \
   --var "COLLECTIONS_URL:$fakes/list/collections.json" \
   --var "MARKET_URL:$fakes/market" \
   --var MARKET_API_KEY:saffron-local-fakes \
-  --var REFRESH_SECONDS:2 \
-  --var MARKET_PACE_SECONDS:2
+  --var REFRESH_SECONDS:2
