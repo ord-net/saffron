@@ -17,16 +17,16 @@
     "typecheck": "tsc -p . && tsc -p test"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "@saffron/chain": "workspace:*",
     "@saffron/core": "workspace:*",
     "@saffron/miniscript": "workspace:*",
-    "@scure/base": "2.4.0"
+    "@scure/base": "2.5.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261201.1",
-    "@noble/curves": "2.4.0",
-    "@types/node": "24.19.2",
-    "wrangler": "4.171.0"
+    "@cloudflare/workers-types": "5.20261208.1",
+    "@noble/curves": "2.5.0",
+    "@types/node": "24.19.4",
+    "wrangler": "4.172.1"
   }
 }
