@@ -15,12 +15,15 @@ onlyBuiltDependencies:
 # @ledgerhq/ledger-bitcoin requires bs58check without declaring it. This is the version its
 # bitcoinjs-lib brings, so the browser builds hold one copy.
 packageExtensions:
-  '@ledgerhq/ledger-bitcoin@0.3.1':
+  '@ledgerhq/ledger-bitcoin@0.3.2':
     dependencies:
       bs58check: 4.0.0
 
 # @ledgerhq/hw-transport-node-speculos-http, which only the Ledger tests load, is no longer
 # maintained and pins an axios with open advisories, so the fixed release is set here.
+#
+# The WebHID and Speculos transports bring older @ledgerhq/devices releases that pin semver
+# 7.7.3. The range parser fix for GHSA-rfgr-cjwv-66j6 starts at 7.8.6 on the 7.x line.
 #
 # VitePress 1 depends on Vite 5, which gets no more security fixes and has open advisories, as
 # does the esbuild it brings, and VitePress 2, on Vite 8, is still an alpha. So VitePress 1 gets
@@ -30,5 +33,6 @@ packageExtensions:
 # The selector parsing and serialization fixes start at 8.1.0. Node 24 can require its ES module.
 overrides:
   '@ledgerhq/hw-transport-node-speculos-http>axios': 1.21.1
+  '@ledgerhq/devices>semver@7.7.3': 7.8.6
   'vitepress@1>vite': 6.4.6
   'css-select@5>css-what': 8.1.0
