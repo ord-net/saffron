@@ -1,3 +1,4 @@
+import type { FeeOptions } from '@saffron/chain'
 import { Button, Notice } from '@saffron/ui'
 import { useRef, useState } from 'preact/hooks'
 import type { SendPreview } from '../../../../shared/wallet-types'
@@ -13,7 +14,13 @@ import { replaceScreen } from '../../../stores/navigation'
 import { cancelSend } from '../../../stores/send-cancel'
 import { clearSendDrafts } from '../../../stores/send-draft'
 
-export function ReviewScreen({ preview }: { preview: SendPreview }) {
+export function ReviewScreen({
+  preview,
+  feeOptions = null,
+}: {
+  preview: SendPreview
+  feeOptions?: FeeOptions | null
+}) {
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [recipientChecked, setRecipientChecked] = useState(false)
@@ -117,6 +124,7 @@ export function ReviewScreen({ preview }: { preview: SendPreview }) {
         <SendReview
           popup
           preview={preview}
+          feeOptions={feeOptions}
           recipientChecked={recipientChecked}
           onRecipientChecked={setRecipientChecked}
         />

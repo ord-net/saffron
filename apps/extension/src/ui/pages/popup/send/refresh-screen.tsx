@@ -6,6 +6,7 @@ import { Screen } from '../../../components/screen'
 import { SyncErrorCard } from '../../../components/sync-error-card'
 import { usePeriodicSync } from '../../../hooks/periodic-sync'
 import { errorMessage, perform, syncError } from '../../../stores/app'
+import { recentFeeOptions } from '../../../stores/fee-estimates'
 import { currentScreen, navigateFrom } from '../../../stores/navigation'
 import { SpendPathPicker } from './spend-path-picker'
 
@@ -34,7 +35,7 @@ export function RefreshScreen({ pathIndex }: { pathIndex: number }) {
         pathIndex: spendOption.pathIndex,
       })
 
-      navigateFrom(origin, { name: 'review', preview })
+      navigateFrom(origin, { name: 'review', preview, feeOptions: recentFeeOptions() })
     } catch (caught) {
       setProblem(errorMessage(caught))
     } finally {

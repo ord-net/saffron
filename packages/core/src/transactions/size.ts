@@ -41,10 +41,60 @@ export function oversizedMessage(virtualSize: number): string {
 
 export const minimumFeeRate = 0.001
 export const maximumFeeRate = 5_000
+export const highFeeMultiplier = 10
+export const minimumHighFeeRate = 50
+export const lowFeeShare = 0.5
 
-export function highFeeWarning(feeRate: number): string | null {
+export type FeeRateNotice = {
+  tone: 'danger' | 'warning'
+  message: string
+}
+
+export function highFeeWarning(
+  feeRate: number,
+  { estimated = true }: { estimated?: boolean } = {},
+): string | null {
   if (feeRate <= maximumFeeRate) return null
-  return `Estimated fee rate up to ${Math.ceil(feeRate).toLocaleString('en-US')} sat/vB, above Saffron’s limit of ${maximumFeeRate.toLocaleString('en-US')} sat/vB for sending.`
+
+  const rate = Math.ceil(feeRate).toLocaleString('en-US')
+  const limit = maximumFeeRate.toLocaleString('en-US')
+
+  return estimated
+    ? `Estimated fee rate up to ${rate} sat/vB, above Saffron’s limit of ${limit} sat/vB for sending.`
+    : `Fee rate of ${rate} sat/vB is above Saffron’s limit of ${limit} sat/vB for sending.`
+}
+
+// Compare a transaction's fee rate with live Esplora estimates when available (regtest placeholders
+// mark estimated: false so local tests stay quiet).
+export function relativeFeeWarning(
+  feeRate: number,
+  options: { slow: number; fast: number; estimated: boolean },
+): FeeRateNotice | null {
+  if (!options.estimated || !Number.isFinite(feeRate)) return null
+
+  if (
+    feeRate <= maximumFeeRate &&
+    feeRate >= minimumHighFeeRate &&
+    feeRate > options.fast * highFeeMultiplier
+  ) {
+    return {
+      tone: 'danger',
+      message: `Fee rate is more than ${highFeeMultiplier}× the fast estimate (${formatEstimateRate(options.fast)} sat/vB).`,
+    }
+  }
+
+  if (feeRate < options.slow * lowFeeShare) {
+    return {
+      tone: 'warning',
+      message: `Fee rate is well below the slow estimate (${formatEstimateRate(options.slow)} sat/vB) and may confirm slowly or fail to relay.`,
+    }
+  }
+
+  return null
+}
+
+function formatEstimateRate(rate: number): string {
+  return Number.isInteger(rate) ? rate.toLocaleString('en-US') : String(rate)
 }
 
 export function isValidFeeRate(feeRate: number): boolean {

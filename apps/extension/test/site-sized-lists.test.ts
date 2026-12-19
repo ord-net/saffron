@@ -2,7 +2,7 @@ import { h } from 'preact'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import type { ApprovalOutput, ApprovalView } from '../src/shared/approval-types'
-import { firstOutputCount } from '../src/ui/hooks/first-rows'
+import { firstOutputCount, outputBatchSize } from '../src/ui/hooks/first-rows'
 import type { ApprovalActions } from '../src/ui/pages/approve/approval-app'
 import { BroadcastApproval } from '../src/ui/pages/approve/broadcast-approval'
 import { TransactionApproval } from '../src/ui/pages/approve/transaction-approval'
@@ -80,10 +80,15 @@ describe('a window listing outputs a site sized', () => {
     await show(h(BroadcastApproval, { view, actions }))
 
     const [warning, inscriptionWarning, sentWarning] = noticesIn(screen())
+    const feeAlert = screen().querySelector('[role="alert"]')
 
     const fee = screen().querySelector('[data-testid="approval-broadcast-fee"]')
     expect(fee?.textContent).toBe('0.00999 BTC, 9,000.5 sat/vB')
     expect(positionOf(fee)).toBeLessThan(positionOf(outputRows()[0]))
+    expect(feeAlert?.textContent).toBe(
+      'Fee rate of 9,001 sat/vB is above Saffron’s limit of 5,000 sat/vB for sending.',
+    )
+    expect(positionOf(feeAlert)).toBeLessThan(positionOf(outputRows()[0]))
     expect(warning?.textContent).toBe('It spends coins of first.')
     expect(positionOf(warning)).toBeLessThan(positionOf(outputRows()[0]))
     expect(inscriptionWarning?.textContent).toContain(
@@ -104,6 +109,50 @@ describe('a window listing outputs a site sized', () => {
     await click(buttonNamed(`Show all ${outputCount}`))
 
     expect(outputRows()).toHaveLength(outputCount)
+  })
+
+  it('expands large output lists in batches, resets for a new transaction, and stays quiet at 5,000 sat/vB', async () => {
+    const total = firstOutputCount + outputBatchSize * 2 + 10
+    const broadcastOf = (txid: string): Extract<ApprovalView, { kind: 'broadcast' }> => ({
+      kind: 'broadcast',
+      origin: 'https://site.example',
+      network: 'regtest',
+      walletId: 'first',
+      walletName: 'first',
+      txid,
+      outputs: Array.from({ length: total }, () => ({
+        address: recipient,
+        script: null,
+        value: '546',
+        own: null,
+      })),
+      spendsOwn: false,
+      fee: { amount: '500000', rate: 5_000 },
+      inscriptionWarnings: [],
+      inscriptionTransfers: [],
+      problem: null,
+    })
+
+    await show(h(BroadcastApproval, { view: broadcastOf('11'.repeat(32)), actions }))
+
+    expect(screen().querySelector('[role="alert"]')).toBeNull()
+    expect(outputRows()).toHaveLength(firstOutputCount)
+
+    await click(buttonNamed(`Show ${outputBatchSize} more (${total - firstOutputCount} left)`))
+    expect(outputRows()).toHaveLength(firstOutputCount + outputBatchSize)
+
+    await click(
+      buttonNamed(
+        `Show ${outputBatchSize} more (${total - firstOutputCount - outputBatchSize} left)`,
+      ),
+    )
+    expect(outputRows()).toHaveLength(firstOutputCount + outputBatchSize * 2)
+
+    await click(buttonNamed(`Show all ${total}`))
+    expect(outputRows()).toHaveLength(total)
+
+    await show(h(BroadcastApproval, { view: broadcastOf('22'.repeat(32)), actions }))
+    expect(outputRows()).toHaveLength(firstOutputCount)
   })
 
   it("shows a miniscript transaction's cost and warnings before the outputs, and draws the first", async () => {

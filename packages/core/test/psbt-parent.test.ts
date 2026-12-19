@@ -71,6 +71,7 @@ function reviewOf(inputs: Partial<ReviewedInput>[], outputValues: bigint[] = [])
     possibleParents: [],
     unprotectedInscriptions: [],
     ownNotices: [],
+    dangerNotices: [],
     otherNotices: [],
   }
 }

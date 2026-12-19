@@ -139,6 +139,7 @@ export type ApprovalPsbt = {
   // the wallet's own that go to one of its payment addresses, where a payment can spend them
   unprotectedInscriptions: SpentInscriptionNames[]
   ownNotices: string[] // about the user's coins, here or in other wallets
+  dangerNotices: string[] // high-severity subset of ownNotices rendered in danger tone
   otherNotices: string[] // about the coins of the other inputs
 }
 

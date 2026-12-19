@@ -165,7 +165,7 @@ export function BumpScreen({ kind, txid }: { kind: StuckBump; txid: string }) {
         preimages: secrets.preimages,
       })
 
-      navigateFrom(origin, { name: 'review', preview })
+      navigateFrom(origin, { name: 'review', preview, feeOptions: recentFeeOptions() })
     } catch (caught) {
       setProblem(errorMessage(caught))
     } finally {

@@ -52,7 +52,11 @@ function listing(
   }
 }
 
-function listingPsbt(listings: ApprovalPsbt['listings'], ownNotices: string[] = []): ApprovalPsbt {
+function listingPsbt(
+  listings: ApprovalPsbt['listings'],
+  ownNotices: string[] = [],
+  dangerNotices: string[] = [],
+): ApprovalPsbt {
   return {
     txid: 'cd'.repeat(32),
     commitment: 'listing',
@@ -68,6 +72,7 @@ function listingPsbt(listings: ApprovalPsbt['listings'], ownNotices: string[] = 
     possibleParents: [],
     unprotectedInscriptions: [],
     ownNotices,
+    dangerNotices,
     otherNotices: [],
   }
 }
@@ -117,6 +122,7 @@ function wholePsbt(txid: string, outputCount: number): ApprovalPsbt {
     possibleParents: [],
     unprotectedInscriptions: [],
     ownNotices: [leavingWarning],
+    dangerNotices: [],
     otherNotices: [unindexedNotice],
   }
 }
@@ -979,5 +985,19 @@ describe('market package reviews', () => {
 
     expect(textOf('approval-wallet')).toBe('first')
     expect(screen().textContent).toContain('Listing')
+  })
+  it('renders dangerNotices as alerts in both the batch summary and the PSBT card', async () => {
+    const danger = 'The payment for input 0 goes to someone else'
+
+    await showPsbts([
+      harmlessPsbt('ef'.repeat(32), 1, '1000'),
+      listingPsbt([listing()], [danger, 'Caution'], [danger]),
+    ])
+
+    expect([...screen().querySelectorAll('[role="alert"]')].map((el) => el.textContent)).toEqual([
+      `PSBT 2: ${danger}`,
+      danger,
+    ])
+    expect(noticesIn(screen()).map((el) => el.textContent)).toEqual(['PSBT 2: Caution', 'Caution'])
   })
 })

@@ -22,6 +22,7 @@ import {
   rawTransactionOf,
   type SitePsbtCall,
   sitePsbtOf,
+  sitePsbtsOf,
 } from './psbt-params'
 import {
   broadcastOrRefused,
@@ -57,10 +58,7 @@ export const psbtHandlers: Record<PsbtMethod, ProviderHandler> = {
     }
 
     const network = networks[buildNetwork()]
-    const readCalls = () =>
-      psbts.map((psbt, position) =>
-        sitePsbtOf(psbt, (options as unknown[] | undefined)?.[position], network),
-      )
+    const readCalls = () => sitePsbtsOf(psbts, options as unknown[] | undefined, network)
 
     return (await signPsbtsForSite(origin, readCalls, requesterGone)).map(({ psbt }) => psbt)
   },

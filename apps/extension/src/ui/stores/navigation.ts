@@ -1,4 +1,5 @@
 import { computed, signal } from '@preact/signals'
+import type { FeeOptions } from '@saffron/chain'
 import type { SendPreview, StuckBump } from '../../shared/wallet-types'
 
 import type { ContactDraft } from './contact-draft'
@@ -18,7 +19,9 @@ export type Screen =
   | { name: 'send' }
   | { name: 'refresh'; pathIndex: number }
   | { name: 'send-inscription'; inscriptionId: string; preset?: SendPreset }
-  | { name: 'review'; preview: SendPreview }
+  // feeOptions: the rates the step before Review read, which Review weighs the fee against. Popup
+  // memory keeps them with it, so they stay however long Review is open, and when it opens again.
+  | { name: 'review'; preview: SendPreview; feeOptions: FeeOptions | null }
   | { name: 'bump'; kind: StuckBump; txid: string }
   | { name: 'consolidate' }
   | { name: 'sent'; txid: string; title: string }

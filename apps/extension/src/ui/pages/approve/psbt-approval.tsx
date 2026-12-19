@@ -76,14 +76,22 @@ export function PsbtApproval({ view, actions }: { view: PsbtView; actions: Appro
             {several && (
               <div class="flex items-center justify-between gap-2">
                 <h2 class="text-sm font-semibold">PSBT {position + 1}</h2>
-                <Badge tone={psbt.commitment === 'partial' ? 'warning' : 'neutral'}>
+                <Badge
+                  tone={
+                    psbt.dangerNotices.length > 0
+                      ? 'danger'
+                      : psbt.commitment === 'partial'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                >
                   {commitmentLabelOf(psbt.commitment)}
                 </Badge>
               </div>
             )}
             {psbt.commitment === 'listing' ? (
               <>
-                <Warnings warnings={psbt.ownNotices} />
+                <Warnings warnings={psbt.ownNotices} danger={psbt.dangerNotices} />
                 <Warnings warnings={psbt.otherNotices} />
                 <OwnInscriptionLists psbts={[psbt]} />
                 <ListingDetails psbt={psbt} layout={view.layout} eagerCount={eagerForPsbt} />
@@ -144,6 +152,9 @@ function Summary({ psbts, layout }: { psbts: ApprovalPsbt[]; layout: WalletLayou
   const warnings = psbts.flatMap((psbt, position) =>
     psbt.ownNotices.map((warning) => `PSBT ${position + 1}: ${warning}`),
   )
+  const dangerWarnings = psbts.flatMap((psbt, position) =>
+    psbt.dangerNotices.map((warning) => `PSBT ${position + 1}: ${warning}`),
+  )
   const { shown, showAll } = useFirstRows(listed)
 
   if (wholeSpend === 0n && !payments.length && !listed.length && !warnings.length) return null
@@ -179,7 +190,7 @@ function Summary({ psbts, layout }: { psbts: ApprovalPsbt[]; layout: WalletLayou
           </ul>
         </Section>
       )}
-      <Warnings warnings={warnings} />
+      <Warnings warnings={warnings} danger={dangerWarnings} />
       <OwnInscriptionLists psbts={psbts} numbered />
       {listed.length > 0 && (
         <Section label="Lists in all">
@@ -331,7 +342,7 @@ function TransactionDetails({ psbt, layout }: DetailsProps) {
 
   return (
     <>
-      {partial && <Warnings warnings={psbt.ownNotices} />}
+      {partial && <Warnings warnings={psbt.ownNotices} danger={psbt.dangerNotices} />}
       <div class={groupClass}>
         {leaving !== null && (
           <div class="px-3.5 py-3">
@@ -382,7 +393,7 @@ function TransactionDetails({ psbt, layout }: DetailsProps) {
           <InputRows inputs={signing} txid={psbt.txid} />
         </Section>
       )}
-      {!partial && <Warnings warnings={psbt.ownNotices} />}
+      {!partial && <Warnings warnings={psbt.ownNotices} danger={psbt.dangerNotices} />}
       <OwnInscriptionLists psbts={[psbt]} />
       <Warnings warnings={psbt.otherNotices} />
       {psbt.listings.length > 0 && <ListingDetails psbt={psbt} layout={layout} />}
@@ -427,11 +438,13 @@ function LeavingRow({ leaving, testId }: { leaving: bigint; testId: string }) {
   )
 }
 
-function Warnings({ warnings }: { warnings: string[] }) {
+function Warnings({ warnings, danger = [] }: { warnings: string[]; danger?: readonly string[] }) {
+  const highRisk = danger.length > 0 ? new Set(danger) : null
+
   return (
     <>
       {warnings.map((warning, position) => (
-        <Notice key={position} tone="warning">
+        <Notice key={position} tone={highRisk?.has(warning) ? 'danger' : 'warning'}>
           {warning}
         </Notice>
       ))}

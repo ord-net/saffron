@@ -18,7 +18,11 @@ import { fakeBrowser } from 'wxt/testing/fake-browser'
 import { approvalView, approve, rejectApproval } from '../src/background/provider/approvals'
 import { lockedMessage } from '../src/background/provider/connections'
 import { providerHandlers } from '../src/background/provider/provider-handlers'
-import { maximumSighashTypes, maximumToSignInputs } from '../src/background/provider/psbt-params'
+import {
+  maximumPsbtInputs,
+  maximumSighashTypes,
+  maximumToSignInputs,
+} from '../src/background/provider/psbt-params'
 import { chainFailure } from '../src/background/provider/site-failures'
 import { pausedSiteMessage } from '../src/background/provider/site-pauses'
 import { siteProblemOf } from '../src/background/provider/site-problems'
@@ -317,6 +321,37 @@ it('signs the payout child when a mixed parent includes a whole-transaction sign
     ],
   })
   const [, signedChild] = answer as [string, string]
+  expect(Transaction.fromPSBT(hex.decode(signedChild)).isFinal).toBe(true)
+})
+
+it('signs a batch whose lock time a block reaches while its window is open', async () => {
+  const address = await paymentAddress('receive', 0)
+  const parent = new Transaction()
+  parent.addInput(inputOf(await coin(chain.fund(address, 5_000n))))
+  pay(parent, address, 4_500n)
+  const lockTime = chain.tipHeight() + 1
+  const child = new Transaction({ lockTime })
+  child.addInput({ txid: parent.id, index: 0, sequence: 0xfffffffd })
+  pay(child, externalAddress, 4_000n)
+  const answer = call('signPsbts', { psbts: [parent, child].map((tx) => hex.encode(tx.toPSBT())) })
+  const requestId = await waitingRequest(page.requests.length + 1)
+
+  expect(await approvalView(requestId)).toMatchObject({
+    psbts: [
+      {},
+      {
+        batchInputSources: [{ psbt: 1, outputs: 1 }],
+        ownNotices: expect.arrayContaining([
+          `This transaction can confirm only after block ${lockTime}.`,
+        ]),
+      },
+    ],
+  })
+
+  chain.mine()
+  await approve(requestId, { walletId: (await requireActiveWallet()).id })
+
+  const [, signedChild] = (await answer) as [string, string]
   expect(Transaction.fromPSBT(hex.decode(signedChild)).isFinal).toBe(true)
 })
 
@@ -2098,6 +2133,31 @@ describe('refusing', () => {
     ).toEqual({
       code: providerErrorCodes.invalidParams,
       message: `toSignInputs 0 lists more than ${maximumSighashTypes} sighashTypes`,
+    })
+    const halfList = Array.from({ length: Math.floor(maximumToSignInputs / 2) + 1 }, () => ({
+      index: 0,
+    }))
+    expect(
+      await refusedBeforeWindow(
+        call('signPsbts', {
+          psbts: [spend, spend],
+          options: [{ toSignInputs: halfList }, { toSignInputs: halfList }],
+        }),
+      ),
+    ).toEqual({ code: providerErrorCodes.invalidParams, message: tooManyMessage })
+    const psbtWithInputs = (count: number) => {
+      const transaction = new Transaction()
+      for (let index = 0; index < count; index += 1) {
+        transaction.addInput({ txid: '11'.repeat(32), index })
+      }
+      return base64.encode(transaction.toPSBT())
+    }
+    const halfInputs = psbtWithInputs(Math.floor(maximumPsbtInputs / 2) + 1)
+    expect(
+      await refusedBeforeWindow(call('signPsbts', { psbts: [halfInputs, halfInputs] })),
+    ).toEqual({
+      code: providerErrorCodes.invalidParams,
+      message: `This request spends at most ${maximumPsbtInputs} inputs`,
     })
     expect(page.requests).toHaveLength(windows)
 

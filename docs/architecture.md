@@ -2410,7 +2410,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   The batch shares one lookup of the wallet's available coins by outpoint and looks up outputs of earlier PSBTs as their reviews make them available.
   The review marks PSBTs whose signatures commit to the same input, including inputs with a previous signature.
   A site sizes its PSBTs, up to 20 of 1,000,000 characters each, so Saffron decodes them only once the site holds its one slot (`check` in `signPsbtsForSite`): a site that isn't connected, is paused or has a request waiting is turned away with none read, and can't keep the service worker decoding.
-  The site sizes `toSignInputs` and each entry's `sighashTypes` too, and every entry is read there, so a list of more than 2,500 entries (`maximumToSignInputs` in `psbt-params.ts`) or 16 types (`maximumSighashTypes`) answers `-32602` with none read.
+  The site sizes each PSBT's inputs, `toSignInputs` and each entry's `sighashTypes` too, and every entry is read there, so more than 2,500 transaction inputs (`maximumPsbtInputs` in `psbt-params.ts`), more than 2,500 `toSignInputs` entries (`maximumToSignInputs`), cumulatively across all PSBTs in `signPsbts` (`sitePsbtsOf`), or more than 16 types (`maximumSighashTypes`) answers `-32602` as soon as the limit is crossed.
   WBIP's `signInputs` groups indexes by address, so Saffron applies the same limit to both the number of address groups (including empty ones) and the total number of indexes before reading any index.
   While Saffron is locked it can't tell whether the site is connected, so the PSBTs of any site that holds its slot are decoded, and one it can't read answers `-32602` with no window, as while unlocked.
   `pushTx` and `pushPsbt` likewise decode their one transaction, up to 1,000,000 characters, once the site holds its slot (`check` in `pushForSite`).
@@ -2613,7 +2613,14 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     Standard `p2wpkh` payouts skip the miniscript WASM engine.
     It gets those coins’ inscriptions from ord. For an unpublished parent supplied as `nonWitnessUtxo`, signing checks the complete parent against its txid and warns that its inscriptions are unknown.
     The review shows the fee and its rate, every output and its owner, where each inscription lands (section 8), and what leaves the wallet.
-    Outputs worth more than the verified inputs are refused. A fee rate above `maximumFeeRate` gets a warning for signing alone.
+    Outputs worth more than the verified inputs are refused.
+    A fee rate above `maximumFeeRate` gets a danger warning for signing alone, and finalized `Broadcast` transactions above `maximumFeeRate` show `highFeeWarning` with exact-rate wording too.
+    Transaction-level BIP68 relative age locks and future `nLockTime` delays (not already reached at the current tip, so routine anti-fee-sniping stays quiet) get warnings via `transactionTimelockWarnings` (`market-warnings.ts`).
+    Approving a request whose coins ord hadn't indexed, or that spends an earlier PSBT's output, reviews it again (`recheckIncompleteAssets` in `psbt-views.ts`) at the tip the window was reviewed at (`tip` in `ReviewedPsbt`), so a block that reaches a lock time while the window is open doesn't refuse the approval as changed.
+    When a wallet output receives inscriptions from two or more separate inputs, `reviewSitePsbt` warns that it combines them into one coin.
+    High-severity `dangerNotices` (`SIGHASH_NONE` / `SIGHASH_NONE|ANYONECANPAY`, wallet inscription carriers at risk, listings paying someone else, paying less than the coin holds or paying an addressless script, and fee rates above `maximumFeeRate`) render in danger tone (`role="alert"`) rather than amber caution tone.
+    In the popup's `ReviewScreen`, `SendReview` also runs `relativeFeeWarning` against already-prefetched live Esplora estimates (`estimated: true`, using `packageFeeRate` on bumps), flagging rates above 10× `fast` (and at least 50 sat/vB, up to `maximumFeeRate`) as danger and rates below half of `slow` as warning.
+    The step before Review hands it the rates it read (`recentFeeOptions`, at most a minute old) in Review's place on the screen stack (`feeOptions` of the `review` screen), which popup memory keeps, so the warning stays while the user reads, however long that takes, and in a popup that opens again on Review.
     For the rate, `leastVirtualSize` uses the output scripts and the smallest possible size for unknown inputs, including P2SH, so the estimate errs high.
     An input at a wallet address (`ownAddressesForAccount`) counts toward wallet spend even if the site leaves it unsigned, and the user sees a warning about an earlier signature the site might use.
     A previous listing can pay the wallet its own sale price while the coin goes elsewhere, including when a pending spend has taken the original coin out of the wallet’s current read.
@@ -2654,7 +2661,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
     A single input can have multiple warnings, including when it spends a protected coin whose inscriptions are unknown.
     Notices about other coins are grouped by outcome (`ownNotices` and `otherNotices` in `SitePsbtReview`).
     A listing shows its warnings before the coins it lists, and a whole transaction shows its cost, warnings and affected wallet inscriptions before the outputs.
-    A site can supply thousands of outputs, so each PSBT draws its first 10 outputs and **Show all N** for the rest (`firstOutputCount` in `ui/hooks/first-rows.tsx`).
+    A site can supply thousands of outputs, so each PSBT draws its first 10 outputs and expands in steps of 50 (`firstOutputCount` and `outputBatchSize` in `ui/hooks/first-rows.tsx`), showing **Show all N** when one batch shows the rest.
     A request holds up to 20 PSBTs.
     When every PSBT signs a whole transaction and none share inputs, the opening summary totals the outgoing payments.
     Otherwise it lists the payments by PSBT number, marks amounts covered by partial signatures as proposed and identifies unknown amounts.
@@ -2758,7 +2765,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
   - An end-to-end test inscribes an HTML page that tries storage, the frames around it and an outside host, and checks in the gallery and the detail view that each is blocked and its origin is opaque.
     It inscribes another that takes the focus again and again, opens **Send inscription** from its detail view, and checks that no frame is left and that what is typed lands in **Recipient**, in a popup opened again on the send too.
 - **No code from other wallets.** Saffron is MIT licensed and written from scratch.
-  It takes ideas from existing wallets (see the [research notes](research/rabby.md)) but no code, whatever their license.
+  It takes ideas from existing wallets (see the [Rabby](research/rabby.md) and [UniSat](research/unisat.md) research notes) but no code, whatever their license.
   General-purpose libraries such as `@scure`, `@noble`, rust-miniscript and `hash-wasm` are dependencies, not wallet code, and are fine to use.
 
 ## 13. Performance budget
@@ -2776,7 +2783,7 @@ The checks are `reviewMarketPackage` in `packages/core/src/transactions/market-p
 | Unlock with biometric or passkey | OS prompt time only; no KDF cost |
 | Send's fee rates | Rates read in the last minute from the same Esplora (kept in memory and in `chrome.storage.session` under `sessionKeys.feeEstimates`, cleared on lock) show at once while fresh ones load. Home reads them ahead when it opens, and again after a sync, or as it comes back in front of another screen (section 4, **Screens**), once they are 15 seconds old (`prefetchFees` in `ui/stores/fee-estimates.ts`), so Send opens with rates however long Home has been open. One read answers every screen that asks while it is under way. Home prefetches collections too when the wallet holds inscriptions. |
 | Inscription grid | Each tile is a sandbox page frame, whose `/content` fetch starts as soon as it is framed (overlapping with iframe load). Chrome doesn't lazy-load extension frames, so Saffron frames a tile only once it comes near what its page shows (`useNearView` with a shared `IntersectionObserver`, section 12), and the gallery shows its first rows until the user asks for all (`useFirstRows`). SVGs then draw one at a time, each within 2 seconds (section 12). The page loads once for each tile, so its script stays under 10 KB (~4 KB now) and its standalone stylesheet (`src/sandbox/inscription.css`) stays under 4 KB (~1.3 KB now). It imports `previewPolicy` from `config/content-security-policy.ts`, which imports core, and the bundler leaves out the code the page doesn't use only while core calls nothing as it loads that the bundler can't drop |
-| Long lists | Coins, Inscriptions and Send's coin list draw their first 100 rows, then **Show all N** |
+| Long lists | Coins, Inscriptions and Send's coin list draw their first 100 rows, then expand in batches of 100 (or **Show all N** when one batch remains); site-sized approval lists draw 10 rows and expand in batches of 50. A list shown whole stays whole as rows join it (`useFirstRows`) |
 | Back to Home | Home stays on the page, hidden, behind the screens opened from it (section 4, **Screens**), so Back makes none of it again: it shows where it was scrolled to, with the lists it showed whole and the tiles it had drawn. Hidden, it is neither laid out nor painted, its frames draw nothing, and it asks for no sync, though it still takes in each snapshot the screen in front syncs. After a send the tiles near what Home shows are framed again, their content from Chrome's HTTP cache, and the others as a scroll brings them near |
 
 How the snapshot works:

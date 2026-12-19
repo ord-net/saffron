@@ -174,7 +174,7 @@ export function SendScreen() {
         coins: picks,
       })
 
-      navigateFrom(origin, { name: 'review', preview })
+      navigateFrom(origin, { name: 'review', preview, feeOptions: recentFeeOptions() })
     } catch (caught) {
       setProblem(errorMessage(caught))
     } finally {

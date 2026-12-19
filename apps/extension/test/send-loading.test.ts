@@ -89,7 +89,11 @@ describe("a page that can't load every step of a send", () => {
   })
 
   it('opens no Review it remembers, and cancels that send as Back leaves', async () => {
-    restoreStack([{ name: 'home' }, { name: 'send' }, { name: 'review', preview }])
+    restoreStack([
+      { name: 'home' },
+      { name: 'send' },
+      { name: 'review', preview, feeOptions: null },
+    ])
 
     const { requests } = await showPopup()
 

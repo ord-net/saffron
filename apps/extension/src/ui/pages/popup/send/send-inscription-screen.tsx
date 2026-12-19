@@ -17,6 +17,7 @@ import { usePeriodicSync } from '../../../hooks/periodic-sync'
 import { usePortalOpener } from '../../../hooks/portal-opener'
 import { useReadAhead } from '../../../hooks/read-ahead'
 import { activeWallet, errorMessage, perform, snapshot, syncError } from '../../../stores/app'
+import { recentFeeOptions } from '../../../stores/fee-estimates'
 import { currentScreen, navigateFrom, type SendPreset } from '../../../stores/navigation'
 import {
   emptySendDraft,
@@ -120,7 +121,7 @@ export function SendInscriptionScreen({
         preimages: secrets.preimages,
       })
 
-      navigateFrom(origin, { name: 'review', preview })
+      navigateFrom(origin, { name: 'review', preview, feeOptions: recentFeeOptions() })
     } catch (caught) {
       setProblem(errorMessage(caught))
     } finally {

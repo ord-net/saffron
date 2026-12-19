@@ -8,6 +8,7 @@ import { PopupApp } from '../src/ui/pages/popup/popup-app'
 import { ReviewScreen } from '../src/ui/pages/popup/send/review-screen'
 import { SendScreen } from '../src/ui/pages/popup/send/send-screen'
 import { appState, resetSyncTracking } from '../src/ui/stores/app'
+import { forgetFeeEstimates } from '../src/ui/stores/fee-estimates'
 import {
   currentScreen,
   navigate,
@@ -194,6 +195,40 @@ describe('a send on a page of its own', () => {
     expect(title()).not.toBe('Review')
   })
 
+  it('keeps the rates Send read with its Review, in a popup that opens again on it', async () => {
+    const warning = 'more than 10× the fast estimate'
+
+    await showPopup((request) =>
+      request.operation === 'send.prepareBitcoin'
+        ? { ok: true, result: { ...preview, feeRate: 120 } }
+        : undefined,
+    )
+    await act(() => navigate({ name: 'send' }))
+    await settle()
+    await nameRecipient()
+    await typeInto(fieldLabelled('Amount'), '0.001')
+    await settle()
+    await act(() => {
+      screen().querySelector('form')?.dispatchEvent(submitEvent())
+    })
+    await settle()
+
+    expect(title()).toBe('Review')
+    expect(screen().textContent).toContain(warning)
+
+    // The popup closes, and the page that opens again on Review holds no rates in its memory.
+    const kept = JSON.parse(JSON.stringify(screenStack.value))
+
+    await show(null)
+    forgetFeeEstimates()
+    restoreStack(kept)
+    await show(h(PopupApp, { remembers: false }))
+    await settle()
+
+    expect(title()).toBe('Review')
+    expect(screen().textContent).toContain(warning)
+  })
+
   it('syncs Home again as the user comes back to it', async () => {
     const { requests, held } = await showPopup()
     const syncs = () => requestsFor(requests, 'wallet.sync')
@@ -207,7 +242,7 @@ describe('a send on a page of its own', () => {
 
     expect(syncs()).toBe(1)
 
-    await act(() => navigate({ name: 'review', preview }))
+    await act(() => navigate({ name: 'review', preview, feeOptions: null }))
     await settle()
 
     expect(syncs()).toBe(1)
@@ -361,7 +396,7 @@ describe('Review on its page', () => {
     )
 
     await act(() => navigate({ name: 'send' }))
-    await act(() => navigate({ name: 'review', preview }))
+    await act(() => navigate({ name: 'review', preview, feeOptions: null }))
     await settle()
 
     expect(title()).toBe('Review')

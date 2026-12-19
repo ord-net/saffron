@@ -62,6 +62,20 @@ describe('a long list', () => {
     expect(buttonNamed(`Show all ${total}`)).toBeUndefined()
   })
 
+  it('keeps a list shown whole whole as coins join it', async () => {
+    await show(h(HomeScreen, {}))
+    await click(buttonNamed('Coins'))
+    await click(buttonNamed(`Show all ${total}`))
+
+    const joined = snapshotUtxo({ outpoint: `${'f'.repeat(64)}:0` })
+
+    appState.value = walletState({ utxos: [...coins, joined], inscriptions })
+    await settle()
+
+    expect(rows('Coins')).toBe(total + 1)
+    expect(screen().textContent).not.toContain('Show all')
+  })
+
   it("draws the first of Send's coins to pick, and the rest on request", async () => {
     await show(h(SendScreen, {}))
     await settle()

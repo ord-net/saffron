@@ -1,4 +1,5 @@
-import { assetRiskWords } from '@saffron/core'
+import type { FeeOptions } from '@saffron/chain'
+import { assetRiskWords, relativeFeeWarning } from '@saffron/core'
 import {
   AddressText,
   AmountDisplay,
@@ -34,16 +35,23 @@ export function SendReview({
   preview,
   recipientChecked,
   onRecipientChecked,
+  feeOptions = null,
   popup = false,
 }: {
   preview: SendPreview
   recipientChecked: boolean
   onRecipientChecked: (checked: boolean) => void
+  feeOptions?: FeeOptions | null
   popup?: boolean
 }) {
   const cancels = preview.bump?.kind === 'cancel'
   const sendsInscription = preview.kind === 'inscription' && !cancels
   const note = recipientNote(preview.recipientCheck, preview.kind, preview.spendPath)
+  const comparedRate =
+    preview.bump && 'packageFeeRate' in preview.bump
+      ? (preview.bump.packageFeeRate ?? preview.feeRate)
+      : preview.feeRate
+  const feeWarning = feeOptions ? relativeFeeWarning(comparedRate, feeOptions) : null
   const change = preview.outputs.find((output) => output.kind === 'change')
   const postage = BigInt(preview.amount)
   const [sentCoin] = preview.inputs
@@ -144,6 +152,8 @@ export function SendReview({
             : 'Lock that coin in Coins to keep it out of sends.'}
         </Notice>
       ))}
+
+      {feeWarning && <Notice tone={feeWarning.tone}>{feeWarning.message}</Notice>}
 
       <dl class={`flex flex-col divide-y divide-line px-3.5 text-sm ${spacing.rows} ${groupClass}`}>
         <Row label="Network fee">

@@ -14,7 +14,8 @@ export type PsbtEncoding = 'hex' | 'base64'
 export type SitePsbtCall = SitePsbtRequest & { encoding: PsbtEncoding }
 
 export const maximumPsbts = 20
-// Bound the input options a page can ask the provider to read in one request.
+// Bound the inputs and signing options a page can ask the provider to read in one request.
+export const maximumPsbtInputs = 2_500
 export const maximumToSignInputs = 2_500
 export const maximumSighashTypes = 16
 
@@ -26,6 +27,7 @@ const publicKeyPattern = /^[0-9a-fA-F]{64}(?:[0-9a-fA-F]{2})?$/ // x-only, or 33
 export function sitePsbtOf(text: unknown, options: unknown, network: BitcoinNetwork): SitePsbtCall {
   const { psbt, encoding } = decodedPsbtOf(text)
   const transaction = invalidUnless(() => readPsbt(psbt))
+  checkPsbtInputCount(transaction.inputsLength)
   const { autoFinalized = true, toSignInputs } = options === undefined ? {} : optionsOf(options)
 
   if (typeof autoFinalized !== 'boolean') throw invalidParams('autoFinalized must be true or false')
@@ -37,6 +39,28 @@ export function sitePsbtOf(text: unknown, options: unknown, network: BitcoinNetw
     finalize: autoFinalized,
     toSign: toSignInputs === undefined ? null : toSignInputsOf(toSignInputs, network),
   }
+}
+
+// Enforce the input and toSignInputs ceilings across the whole batch as each PSBT is decoded.
+export function sitePsbtsOf(
+  psbts: readonly unknown[],
+  options: readonly unknown[] | undefined,
+  network: BitcoinNetwork,
+): SitePsbtCall[] {
+  const calls: SitePsbtCall[] = []
+  let totalInputs = 0
+  let totalToSign = 0
+
+  for (const [position, psbt] of psbts.entries()) {
+    const call = sitePsbtOf(psbt, options?.[position], network)
+    totalInputs += call.transaction?.inputsLength ?? 0
+    checkPsbtInputCount(totalInputs)
+    totalToSign += call.toSign?.length ?? 0
+    checkSignInputCount(totalToSign)
+    calls.push(call)
+  }
+
+  return calls
 }
 
 export function decodedPsbtOf(text: unknown): { psbt: Uint8Array; encoding: PsbtEncoding } {
@@ -67,6 +91,12 @@ export function rawTransactionOf(text: unknown): string {
   invalidUnless(() => readRawTransaction(transactionHex))
 
   return transactionHex
+}
+
+export function checkPsbtInputCount(count: number): void {
+  if (count > maximumPsbtInputs) {
+    throw invalidParams(`This request spends at most ${maximumPsbtInputs} inputs`)
+  }
 }
 
 export function checkSignInputCount(count: number): void {

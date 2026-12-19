@@ -21,6 +21,7 @@ import {
   type WalletUtxo,
 } from '../utxos/types'
 import { type CoinAssets, maximumInscriptionsPerCoin } from '../utxos/wallet-coin'
+import { transactionTimelockWarnings } from './market-warnings'
 import { createInputUpdateCache, type InputUpdateCache, inputUpdate } from './psbt'
 import {
   AssetAtRiskError,
@@ -32,7 +33,7 @@ import {
 } from './sat-flow'
 import {
   defaultSighash,
-  partialSignatureNotices,
+  partialSignatureEntries,
   type SignatureCommitment,
   sighashCommitment,
   sighashOutputScope,
@@ -147,6 +148,7 @@ export type SitePsbtReview = {
   // the wallet's own that go to one of its payment addresses, where a payment can spend them
   unprotectedInscriptions: SpentInscriptions[]
   ownNotices: string[] // signing risks, including risks to the user's coins
+  dangerNotices: string[] // high-severity subset of ownNotices that requires explicit acknowledgement
   otherNotices: string[] // about the coins of the other inputs: one for each kind at most
 }
 
@@ -334,9 +336,15 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
   }
 
   const policyNotices: string[] = []
+  const dangerNotices: string[] = []
   function policyWarning(message: string) {
     if (check.forBroadcast) throw new Error(message)
     policyNotices.push(message)
+  }
+  function dangerWarning(message: string) {
+    if (check.forBroadcast) throw new Error(message)
+    policyNotices.push(message)
+    dangerNotices.push(message)
   }
   if (site.otherInputs.some(({ outpoint }) => check.previousOutputs.get(outpoint)?.unpublished)) {
     policyWarning(
@@ -408,9 +416,14 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
   const outputTotal = sum(outputs.map(({ value }) => value))
   const listings = site.signing
     .filter(({ commitment }) => commitment === 'listing')
-    .map(({ index, coin }) => listingOf(index, coin, outputs, policyWarning))
+    .map(({ index, coin }) => listingOf(index, coin, outputs, dangerWarning))
+  const listingWarnings = listings.flatMap(listingNotices)
+  dangerNotices.push(...listingWarnings)
   if (site.commitment === 'partial') {
-    policyNotices.push(...partialSignatureNotices(site.signing))
+    for (const { notice, danger } of partialSignatureEntries(site.signing)) {
+      policyNotices.push(notice)
+      if (danger) dangerNotices.push(notice)
+    }
     for (const { index, coin, sighashType, commitment } of site.signing) {
       if (sighashType === SigHash.ALL_ANYONECANPAY && coin.value > outputTotal) {
         const minimumFee = coin.value - outputTotal
@@ -428,6 +441,17 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
       )
     }
   }
+  const committedIndexes = site.requiresPreviousOutputs
+    ? undefined
+    : site.signing.map(({ index }) => index)
+  policyNotices.push(
+    ...transactionTimelockWarnings(
+      transaction,
+      'This transaction',
+      committedIndexes,
+      check.context,
+    ),
+  )
   const inputTotal = sum(inputs.map(({ value }) => value ?? 0n))
   const proposedFee = inputs.some(({ value }) => value === null) ? null : inputTotal - outputTotal
   if (proposedFee !== null && proposedFee < 0n) {
@@ -460,7 +484,8 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
       leavingInscriptions: [],
       possibleParents: [],
       unprotectedInscriptions: [],
-      ownNotices: [...policyNotices, ...listings.flatMap(listingNotices)],
+      ownNotices: [...policyNotices, ...listingWarnings],
+      dangerNotices,
       otherNotices: [],
     }
   }
@@ -469,7 +494,7 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
   const feeRate = fee === null ? null : feeRateOf(fee, inputs, signed, scripts, check.network)
 
   const feeWarning = feeRate === null ? null : highFeeWarning(feeRate)
-  if (feeWarning) policyWarning(feeWarning)
+  if (feeWarning) dangerWarning(feeWarning)
 
   const landings = landInscriptions(
     inputs,
@@ -478,6 +503,7 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
     site.commitment,
     check.forBroadcast === true,
     policyNotices,
+    dangerNotices,
   )
   const leaving =
     fee === null
@@ -494,15 +520,22 @@ export function reviewSitePsbt(site: SitePsbt, check: SitePsbtCheck): SitePsbtRe
     fee,
     feeRate,
     leaving,
-    ...landings,
+    walletInscriptionsByOutput: landings.walletInscriptionsByOutput,
+    atRiskInscriptions: landings.atRiskInscriptions,
+    leavingInscriptions: landings.leavingInscriptions,
+    possibleParents: landings.possibleParents,
+    unprotectedInscriptions: landings.unprotectedInscriptions,
     ownNotices: [
       ...policyNotices,
-      ...listings.flatMap(listingNotices),
+      ...listingWarnings,
       ...otherWalletNotices(inputs, check.otherWalletName),
       ...landings.leavingInscriptions.map(leavingInscriptionMessage),
       ...landings.unprotectedInscriptions.map(unprotectedInscriptionMessage),
       ...landings.possibleParents.map(possibleParentMessage),
+      ...landings.mergedNotices,
     ],
+    dangerNotices,
+    otherNotices: landings.otherNotices,
   }
 }
 
@@ -729,12 +762,14 @@ function landInscriptions(
   commitment: SignatureCommitment,
   forBroadcast: boolean,
   policyNotices: string[],
+  dangerNotices: string[],
 ): {
   walletInscriptionsByOutput: Map<number, string[]>
   atRiskInscriptions: SpentInscriptions[]
   leavingInscriptions: SpentInscriptions[]
   possibleParents: SpentInscriptions[]
   unprotectedInscriptions: SpentInscriptions[]
+  mergedNotices: string[]
   otherNotices: string[]
 } {
   const { wholeOutputs, wallet, blocking, otherRisks } = reviewInscriptionDestinations(
@@ -744,10 +779,14 @@ function landInscriptions(
   if (forBroadcast && blocking.length > 0) throw new AssetAtRiskError(blocking)
 
   const walletInscriptionsByOutput = new Map<number, string[]>()
+  const carriersByOutput = new Map<number, number>()
   for (const input of inputs) {
     const index = wholeOutputs[input.index]
     const output = index == null ? null : outputs[index]
     if (!output) continue
+    if (input.inscriptionCount > 0) {
+      carriersByOutput.set(output.index, (carriersByOutput.get(output.index) ?? 0) + 1)
+    }
     const listed = input.inscriptions ?? []
     const room = maximumInscriptionsPerCoin - output.inscriptions.length
     output.inscriptions.push(...listed.slice(0, room))
@@ -757,6 +796,17 @@ function landInscriptions(
       const kept = walletInscriptionsByOutput.get(output.index) ?? []
       kept.push(...walletIds.slice(0, maximumInscriptionsPerCoin - kept.length))
       walletInscriptionsByOutput.set(output.index, kept)
+    }
+  }
+
+  const mergedNotices: string[] = []
+  for (const output of outputs) {
+    if (output.own === null) continue
+    const carrierCount = carriersByOutput.get(output.index) ?? 0
+    if (carrierCount >= 2) {
+      mergedNotices.push(
+        `Output ${output.index} combines inscriptions from ${carrierCount.toLocaleString('en-US')} inputs into one coin.`,
+      )
     }
   }
 
@@ -770,6 +820,7 @@ function landInscriptions(
     if (output === null) {
       atRiskInscriptions.push(spent)
       policyNotices.push(message)
+      dangerNotices.push(message)
       continue
     }
     if (commitment === 'partial' && !inputs[spent.input]?.signs) spent.proposedOutput = output
@@ -786,6 +837,7 @@ function landInscriptions(
     leavingInscriptions: leaving,
     possibleParents,
     unprotectedInscriptions: unprotected,
+    mergedNotices,
     otherNotices: [
       ...riskNotices(otherRisks),
       ...unindexedNotices(

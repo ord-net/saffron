@@ -3,11 +3,16 @@ import { describe, expect, it } from 'vitest'
 import {
   estimateVirtualSize,
   feeForVirtualSize,
+  highFeeMultiplier,
+  highFeeWarning,
   inputFee,
   type KeySpend,
   leastVirtualSize,
+  lowFeeShare,
   maximumFeeRate,
   minimumFeeRate,
+  minimumHighFeeRate,
+  relativeFeeWarning,
   type ScriptSpend,
   type ScriptType,
 } from '../src'
@@ -102,5 +107,43 @@ describe('fees', () => {
   it('accepts the lowest and highest fee rates', () => {
     expect(inputFee(key('p2wpkh'), minimumFeeRate)).toBe(1n)
     expect(inputFee(key('p2wpkh'), maximumFeeRate)).toBe(340_000n)
+  })
+})
+
+describe('fee warnings', () => {
+  it('formats highFeeWarning for estimated PSBT rates and finalized raw transaction rates', () => {
+    expect(highFeeWarning(maximumFeeRate)).toBeNull()
+    expect(highFeeWarning(maximumFeeRate, { estimated: false })).toBeNull()
+    expect(highFeeWarning(maximumFeeRate + 0.1)).toBe(
+      'Estimated fee rate up to 5,001 sat/vB, above Saffron’s limit of 5,000 sat/vB for sending.',
+    )
+    expect(highFeeWarning(9_000.5, { estimated: false })).toBe(
+      'Fee rate of 9,001 sat/vB is above Saffron’s limit of 5,000 sat/vB for sending.',
+    )
+  })
+
+  it('compares fee rates against live estimates and stays quiet without them', () => {
+    const live = { slow: 4, fast: 10, estimated: true }
+
+    expect(relativeFeeWarning(500, { ...live, estimated: false })).toBeNull()
+    expect(relativeFeeWarning(Number.NaN, live)).toBeNull()
+    expect(relativeFeeWarning(10, live)).toBeNull()
+    // Below minimumHighFeeRate even though > 10x a tiny fast estimate.
+    expect(
+      relativeFeeWarning(minimumHighFeeRate - 1, { slow: 1, fast: 1, estimated: true }),
+    ).toBeNull()
+    // Above maximumFeeRate is handled by highFeeWarning instead.
+    expect(relativeFeeWarning(maximumFeeRate + 1, live)).toBeNull()
+    expect(relativeFeeWarning(live.fast * highFeeMultiplier, live)).toBeNull()
+    expect(relativeFeeWarning(live.fast * highFeeMultiplier + 1, live)).toEqual({
+      tone: 'danger',
+      message: 'Fee rate is more than 10× the fast estimate (10 sat/vB).',
+    })
+    expect(relativeFeeWarning(live.slow * lowFeeShare, live)).toBeNull()
+    expect(relativeFeeWarning(live.slow * lowFeeShare - 0.1, live)).toEqual({
+      tone: 'warning',
+      message:
+        'Fee rate is well below the slow estimate (4 sat/vB) and may confirm slowly or fail to relay.',
+    })
   })
 })

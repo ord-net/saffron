@@ -1,3 +1,4 @@
+import { highFeeWarning } from '@saffron/core'
 import {
   AddressText,
   formatBitcoin,
@@ -22,6 +23,7 @@ export function BroadcastApproval({
   actions: ApprovalActions
 }) {
   const { shown, showAll } = useFirstRows(view.outputs, view.txid, firstOutputCount)
+  const feeWarning = view.fee ? highFeeWarning(view.fee.rate, { estimated: false }) : null
 
   // The site sizes the outputs, so the warning comes before them.
   return (
@@ -41,6 +43,7 @@ export function BroadcastApproval({
             : 'Unknown'}
         </p>
       </Section>
+      {feeWarning && <Notice tone="danger">{feeWarning}</Notice>}
       {view.inscriptionWarnings.map((warning) => (
         <Notice key={warning} tone="warning">
           {warning}

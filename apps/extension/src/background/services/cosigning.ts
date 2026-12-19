@@ -8,8 +8,8 @@ import {
   type OwnReceiveOutput,
   outpointOf,
   planFromTransaction,
+  readRawTransaction,
   type TransactionPlan,
-  transactionIdOf,
   transactionOutputs,
   type WalletUtxo,
 } from '@saffron/core'
@@ -104,8 +104,9 @@ export async function checkCosign({
 }: CosignRequest): Promise<CosignCheck> {
   await ensureMiniscriptEngine()
 
-  const txid = transactionIdOf(transactionHex)
-  const inputs = inputOutpoints(transactionHex)
+  const transaction = readRawTransaction(transactionHex)
+  const txid = transaction.id
+  const inputs = inputOutpoints(transaction)
   const [firstInput] = inputs
   const candidates = await walletsWithPath(network, path)
 

@@ -3,6 +3,7 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
 import type { SendPreview } from '../src/shared/wallet-types'
+import { SendReview } from '../src/ui/components/send-review'
 import { ledgerOwnOutputsMessage } from '../src/ui/format/ledger'
 import { scrollToEndMessage } from '../src/ui/hooks/review-end'
 import { settleMilliseconds } from '../src/ui/hooks/settled-window'
@@ -533,5 +534,30 @@ describe('Review screen', () => {
     )
 
     expect(screen().textContent).toContain('Spend with2 of your keys, after 10 blocks per coin')
+  })
+
+  it('shows relative fee warnings against live estimates using packageFeeRate for bumps', async () => {
+    const live = { slow: 4, normal: 8, fast: 10, estimated: true }
+    const renderReview = (changes: Partial<SendPreview>, feeOptions = live) =>
+      show(
+        h(SendReview, {
+          preview: { ...preview, ...changes },
+          recipientChecked: false,
+          onRecipientChecked: () => undefined,
+          feeOptions,
+        }),
+      )
+
+    await renderReview({ feeRate: 120 })
+    expect(screen().querySelector('[role="alert"]')?.textContent).toContain('10× the fast estimate')
+
+    await renderReview({
+      feeRate: 120,
+      bump: { kind: 'child', txid: 'b'.repeat(64), stuckFeeRate: 1, packageFeeRate: 10 },
+    })
+    expect(screen().querySelector('[role="alert"]')).toBeNull()
+
+    await renderReview({ feeRate: 120 }, { ...live, estimated: false })
+    expect(screen().querySelector('[role="alert"]')).toBeNull()
   })
 })

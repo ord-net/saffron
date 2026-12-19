@@ -310,7 +310,7 @@ function ScreenView({ screen }: { screen: Screen }) {
         />
       )
     case 'review':
-      return <ReviewScreen preview={screen.preview} />
+      return <ReviewScreen preview={screen.preview} feeOptions={screen.feeOptions} />
     case 'bump':
       return <BumpScreen kind={screen.kind} txid={screen.txid} />
     case 'consolidate':

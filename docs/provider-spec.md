@@ -269,7 +269,7 @@ The broadcaster’s node applies its relay policy when the transaction is submit
 - Without `toSignInputs`, Saffron signs every input that is its coin.
   With it, each entry needs `index` and may add `address` or `publicKey`, which must be that input's (checked in the window, else `-32602`).
   An `address` that isn't one of Saffron's network, or a `publicKey` that isn't 32 or 33 bytes in hex, answers `-32602` before the window opens.
-  So does a list of more than 2,500 entries or more than 16 `sighashTypes` in one entry.
+  So does a request with more than 2,500 transaction inputs (`maximumPsbtInputs`), more than 2,500 `toSignInputs` entries (`maximumToSignInputs`, counted cumulatively across `signPsbts`), or more than 16 `sighashTypes` in one entry.
 - `sighashTypes` only lists what the site allows.
   Saffron signs with the input's own `sighashType` field, else `SIGHASH_DEFAULT` (Taproot) or `SIGHASH_ALL`, and refuses one the list leaves out.
 - Saffron signs its coins on their key path only, so `disableTweakSigner`, `useTweakedSigner: false` and `tapLeafHashToSign` answer `-32602`.
@@ -334,6 +334,9 @@ Risks appear before signing. An invalid transaction, a request outside the walle
 - The rate sizes each output from its script, and another's input that isn't a single-key type (a P2SH coin included) at the least an input takes, so it errs high, and an estimate above 5,000 sat/vB gets a warning.
 - **Inscriptions.** The approval warns if an inscription carrier would split, go to fees, or pay a script without an address.
   For a wallet-owned carrier, the warning lists the first 20 affected inscriptions by number and full ID and reports how many more the input holds.
+  When a wallet output receives inscriptions from two or more separate inputs, the approval warns that it combines them into one coin.
+  BIP68 relative age locks and unreached `nLockTime` delays on committed inputs also produce warnings.
+  High-severity risks (`SIGHASH_NONE` / `SIGHASH_NONE|ANYONECANPAY`, wallet inscription carriers at risk, listings paying someone else, paying less than the coin holds or paying an addressless script, and fee rates above 5,000 sat/vB) appear in danger tone.
   One gets a warning, with its inscriptions named by number and whole ID, when it lands outside the wallet, when it lands at one of the wallet's own payment addresses (a later payment can spend it there), and when it stays in the wallet beside an input Saffron doesn't sign (an inscription made in that input could name the wallet's as its parent).
   Carriers outside the active wallet that face those risks get one notice per outcome, and the coins ord hasn't indexed yet get one.
 
@@ -373,6 +376,7 @@ Saffron puts the device's signatures into the transaction it reviewed, never a P
 - Each push opens the **Broadcast** window, including for a transaction the wallet just signed.
   It shows what the transaction pays, labels the wallet's own addresses and warns when it spends the wallet's coins.
   It shows the network fee and fee rate from the final transaction, or **Unknown** when an input amount is unavailable.
+  A fee rate above 5,000 sat/vB displays a danger warning before the outputs.
   A wallet input amount that disagrees with its funding transaction stops the review with a chain-read error (`-1003`), as does an invalid funding transaction or a server failure.
   The review reads up to 100 distinct funding transactions.
   Inputs beyond that limit or with a missing parent (HTTP 404) have unknown amounts.

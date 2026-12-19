@@ -8,6 +8,7 @@ import { SyncErrorCard } from '../../../components/sync-error-card'
 import { bumpTitles } from '../../../format/fee-bump'
 import { usePeriodicSync } from '../../../hooks/periodic-sync'
 import { activeWallet, errorMessage, perform, syncError } from '../../../stores/app'
+import { recentFeeOptions } from '../../../stores/fee-estimates'
 import { currentScreen, navigateFrom } from '../../../stores/navigation'
 import { SpendPathPicker } from './spend-path-picker'
 
@@ -41,7 +42,7 @@ export function ConsolidateScreen() {
         preimages: secrets.preimages,
       })
 
-      navigateFrom(origin, { name: 'review', preview })
+      navigateFrom(origin, { name: 'review', preview, feeOptions: recentFeeOptions() })
     } catch (caught) {
       setProblem(errorMessage(caught))
     } finally {

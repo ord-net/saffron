@@ -13,6 +13,7 @@ import {
   addressOfScript,
   assertUnlockedSiteInputs,
   type ChainCoin,
+  type ChainTip,
   type CoinLookup,
   coinLookup,
   committedSiteOutputs,
@@ -83,6 +84,7 @@ export type ReviewedPsbt = {
   batchInputSources?: BatchInputSource[]
   previousOutputs: ReadonlyMap<string, PreviousOutput>
   named: InscriptionNamer // numbers from the read it was reviewed against, and from ord
+  tip: ChainTip // the chain tip it was reviewed at
 }
 
 function sameCoinMessage(peers: number[]): string {
@@ -192,7 +194,7 @@ export function listingOutpoints(requests: readonly SitePsbtRequest[]): string[]
 // Each PSBT is reviewed against the wallet's coins of a read at most 15 seconds old, as a send is,
 // leaving out coins a broadcast spent meanwhile. With no sync that fresh, a listing is reviewed
 // against its inputs' coins, read as they are now, once a sync has scanned the account for the
-// addresses it used.
+// addresses it used. A review again at approval takes the tip the window was reviewed at.
 export async function reviewSitePsbts(
   record: WalletRecord,
   network: WalletNetwork,
@@ -200,6 +202,7 @@ export async function reviewSitePsbts(
   forBroadcast = false,
   maximumAgeMilliseconds = maximumSyncAgeMilliseconds,
   precomputedListing?: readonly string[] | null,
+  shownTip?: ChainTip,
 ): Promise<ReviewedPsbt[]> {
   const { scanned } = accountStateFor(await loadWalletState(), record.id, network)
   const readsInputs =
@@ -222,11 +225,8 @@ export async function reviewSitePsbts(
   const accountState = accountStateFor(state, record.id, network)
   const coins = coinLookup(read.utxos.filter((coin) => !pending.has(outpointOf(coin))))
   const ownAddress = await ownAddressesForAccount(read.addresses, accountState)
-  const context = {
-    lockedOutpoints: new Set(accountState.lockedOutpoints),
-    tipHeight: read.tipHeight,
-    tipMedianTime: read.tipMedianTime,
-  }
+  const tip = shownTip ?? { tipHeight: read.tipHeight, tipMedianTime: read.tipMedianTime }
+  const context = { lockedOutpoints: new Set(accountState.lockedOutpoints), ...tip }
 
   const { reviews: reviewed, parentTxids } = await reviewChainedPsbts(
     requests,
@@ -295,7 +295,7 @@ export async function reviewSitePsbts(
     ord,
   )
 
-  return reviewed.map((psbt) => ({ ...psbt, named }))
+  return reviewed.map((psbt) => ({ ...psbt, named, tip }))
 }
 
 type ParsedSitePsbt = {
@@ -366,7 +366,7 @@ async function reviewPsbtGroup(
     ownAddress: SitePsbtCheck['ownAddress']
     forBroadcast: boolean
   },
-): Promise<Omit<ReviewedPsbt, 'named'>[]> {
+): Promise<Omit<ReviewedPsbt, 'named' | 'tip'>[]> {
   const allSigningCoins = parsed
     .flatMap(({ site }) => site.signing.map(({ coin }) => coin))
     .filter((coin) => !batchOutputs.get(outpointOf(coin))?.coin)

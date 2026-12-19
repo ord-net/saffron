@@ -29,8 +29,13 @@ export async function reviewSiteSends(
   network: WalletNetwork,
   request: SiteSendRequest,
 ): Promise<SiteSend[]> {
-  const sync = await siteSync(record, network, maximumSyncAgeMilliseconds)
-  const feeRate = request.feeRate ?? (await estimateFees().catch(rethrowAsChainRead)).normal
+  const [sync, feeRate] =
+    request.feeRate === null
+      ? await Promise.all([
+          siteSync(record, network, maximumSyncAgeMilliseconds),
+          estimateFees().then(({ normal }) => normal, rethrowAsChainRead),
+        ])
+      : [await siteSync(record, network, maximumSyncAgeMilliseconds), request.feeRate]
   const review = (pathIndex: number | null) => reviewAlong(sync, request, feeRate, pathIndex)
 
   if (record.kind !== 'miniscript') return [await review(null)]

@@ -303,6 +303,41 @@ describe('sendBitcoin', () => {
       (await failureOf(call('sendBitcoin', { toAddress: externalAddress, satoshis: 1_000 }))).code,
     ).toBe(providerErrorCodes.unauthorized)
   })
+
+  it('starts fee estimation in parallel with siteSync when feeRate is omitted', async () => {
+    const answerRequest = chain.fetch.getMockImplementation()
+    if (!answerRequest) throw new Error('The fake chain answers every request')
+
+    await funded(100_000n)
+    const releaseSync = Promise.withResolvers<void>()
+    let syncHeld = false
+    let syncFinished = false
+    let feeStartedBeforeSyncFinished = false
+    chain.fetch.mockImplementation(async (url, init) => {
+      const target = String(url)
+      if (!syncHeld && target.includes('/address/')) {
+        syncHeld = true
+        await releaseSync.promise
+        syncFinished = true
+      } else if (target.endsWith('/fee-estimates')) {
+        feeStartedBeforeSyncFinished = !syncFinished
+        releaseSync.resolve()
+      }
+      return answerRequest(url, init)
+    })
+
+    try {
+      const { requestId, answer } = await windowFor('sendBitcoin', {
+        toAddress: externalAddress,
+        satoshis: 10_000,
+      })
+      expect(feeStartedBeforeSyncFinished).toBe(true)
+      await rejectApproval(requestId)
+      await answer
+    } finally {
+      releaseSync.resolve()
+    }
+  })
 })
 
 describe('a send the server never answered', () => {

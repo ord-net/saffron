@@ -1,4 +1,4 @@
-import { feeRateOf, type SpentInscriptions } from '@saffron/core'
+import { type ChainTip, feeRateOf, type SpentInscriptions } from '@saffron/core'
 import type {
   ApprovalPsbt,
   ApprovalView,
@@ -26,6 +26,7 @@ export async function reviewedOrRefused(
   forBroadcast: boolean,
   maximumAgeMilliseconds?: number,
   precomputedListing?: readonly string[] | null,
+  shownTip?: ChainTip,
 ): Promise<ReviewedPsbt[]> {
   return reviewSitePsbts(
     record,
@@ -34,12 +35,15 @@ export async function reviewedOrRefused(
     forBroadcast,
     maximumAgeMilliseconds,
     precomputedListing,
+    shownTip,
   ).catch((error: unknown) => {
     throw siteProblemOf(error)
   })
 }
 
-// An input that ord had not indexed when the window opened may now have known inscriptions.
+// An input that ord had not indexed when the window opened may now have known inscriptions. The
+// review again takes the tip the window was reviewed at: a lock time reached since changes nothing
+// the user approved.
 export async function recheckIncompleteAssets(
   record: WalletRecord,
   reviewed: ReviewedPsbt[],
@@ -63,6 +67,8 @@ export async function recheckIncompleteAssets(
     reviewed.map(({ request }) => request),
     shown.broadcasts,
     pendingOwn ? 0 : undefined,
+    undefined,
+    reviewed[0]?.tip,
   )
   if (JSON.stringify(current.map(approvalPsbt)) !== JSON.stringify(shown.psbts)) {
     throw staleError('The PSBT review changed while this window was open.', siteWindow)
@@ -174,6 +180,7 @@ function approvalPsbt({
     possibleParents: review.possibleParents.map(namedCoin),
     unprotectedInscriptions: review.unprotectedInscriptions.map(namedCoin),
     ownNotices: review.ownNotices,
+    dangerNotices: review.dangerNotices,
     otherNotices: review.otherNotices,
   }
 }

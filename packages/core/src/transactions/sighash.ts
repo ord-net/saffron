@@ -61,9 +61,9 @@ export function signsAllInputs(sighash: number): boolean {
   return (sighash & SignatureHash.ANYONECANPAY) === 0
 }
 
-export function partialSignatureNotices(
+export function partialSignatureEntries(
   signing: { index: number; sighashType: number }[],
-): string[] {
+): { notice: string; danger: boolean }[] {
   const groups = new Map<number, number[]>()
   for (const { index, sighashType } of signing) {
     const indexes = groups.get(sighashType)
@@ -88,6 +88,15 @@ export function partialSignatureNotices(
           ? ' Other outputs can change.'
           : ''
     const mutableInputs = signsAllInputs(sighash) ? '' : ' Other inputs can be added or removed.'
-    return `${inputs} (${name}). Each signature commits to ${input} and ${output}.${risk}${mutableInputs}`
+    return {
+      notice: `${inputs} (${name}). Each signature commits to ${input} and ${output}.${risk}${mutableInputs}`,
+      danger: scope === 'none',
+    }
   })
+}
+
+export function partialSignatureNotices(
+  signing: { index: number; sighashType: number }[],
+): string[] {
+  return partialSignatureEntries(signing).map(({ notice }) => notice)
 }
