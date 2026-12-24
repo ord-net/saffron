@@ -27,6 +27,6 @@
     "@noble/curves": "2.5.0",
     "@scure/bip32": "2.5.0",
     "@scure/btc-signer": "2.5.0",
-    "@types/node": "24.19.4"
+    "@types/node": "24.19.5"
   }
 }
