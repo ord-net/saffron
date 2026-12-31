@@ -19,14 +19,14 @@
   },
   "dependencies": {
     "@noble/ciphers": "2.5.0",
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@saffron/core": "workspace:*",
     "@scure/base": "2.5.1"
   },
   "devDependencies": {
-    "@noble/curves": "2.5.0",
+    "@noble/curves": "2.5.2",
     "@scure/bip32": "2.5.0",
     "@scure/btc-signer": "2.5.0",
-    "@types/node": "24.19.4"
+    "@types/node": "24.19.5"
   }
 }
