@@ -11,14 +11,14 @@
     "typecheck": "tsc -p . && tsc -p test"
   },
   "dependencies": {
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "@saffron/chain": "workspace:*",
     "@saffron/core": "workspace:*",
     "@scure/base": "2.5.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261208.1",
-    "@types/node": "24.19.4",
-    "wrangler": "4.172.1"
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/node": "24.19.5",
+    "wrangler": "4.177.0"
   }
 }
