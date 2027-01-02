@@ -25,7 +25,7 @@ function hostPermissions(mode: string): string[] {
 export default defineConfig({
   srcDir: 'src',
   imports: false,
-  manifest: ({ mode }) => {
+  manifest: ({ command, mode }) => {
     const key = manifestPublicKey()
 
     return {
@@ -38,7 +38,7 @@ export default defineConfig({
       // Custom endpoints ask for their own hosts when they are saved.
       optional_host_permissions: ['https://*/*', 'http://*/*'],
       content_security_policy: {
-        extension_pages: extensionPagesPolicy(),
+        extension_pages: extensionPagesPolicy(command),
         sandbox: sandboxPagePolicy(mode),
       },
       ...(key ? { key } : {}),
